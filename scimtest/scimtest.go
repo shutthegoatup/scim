@@ -5,9 +5,11 @@ package scimtest
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -30,16 +32,27 @@ type (
 	list   = []any
 )
 
+// Options are for hosts with rules of their own.
+type Options struct {
+	// NewUser returns a user that the host accepts, with a userName, and externalId if there
+	// is one, that no other has. Run calls it for each user that it creates, and for each new
+	// userName and email address, which it takes from the user's emails or else from its
+	// userName. It adds attributes that the schemas declare and the user does not have. If
+	// NewUser is nil, the users are such as scimtest-abc-1@example.com.
+	NewUser func() scim.Resource
+}
+
 // Run checks that h, a handler from [scim.NewHandler], works with its stores. It needs the
 // RFC's User at /Users, and tests Groups at /Groups if they are served. What the handler's
 // schemas and ServiceProviderConfig do not declare is not tested, and tests of filters that
-// a store refuses are skipped.
+// a store refuses are skipped. A host may store more than a client sent, such as a primary
+// email address where none was marked.
 //
 // It creates users and groups with names of their own, among those that are there already,
 // and deletes them at the end. If the host's middleware must run first, to put a tenant in
 // the context for example, wrap h in it.
-func Run(t *testing.T, h http.Handler) {
-	s := &suite{handler: h, attributes: map[string]bool{}, prefix: "scimtest-" + strings.ToLower(rand.Text())}
+func Run(t *testing.T, h http.Handler, opts Options) {
+	s := &suite{handler: h, newUser: opts.NewUser, attributes: map[string]bool{}, prefix: "scimtest-" + strings.ToLower(rand.Text())}
 	s.discover(t)
 	for _, test := range []struct {
 		name string
@@ -65,6 +78,7 @@ func Run(t *testing.T, h http.Handler) {
 
 type suite struct {
 	handler http.Handler
+	newUser func() scim.Resource
 	// attributes are those the schemas declare, such as "emails.type".
 	attributes map[string]bool
 	groups     bool
@@ -84,16 +98,26 @@ type response struct {
 	text   string
 }
 
+// send sends a request, and stops the test if the answer is not SCIM's.
 func (s *suite) send(t *testing.T, method, path string, body any, header ...string) response {
 	t.Helper()
-	b, err := json.Marshal(body)
+	res, err := s.try(t.Context(), method, path, body, header...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := httptest.NewRequestWithContext(t.Context(), method, path, bytes.NewReader(b))
-	if body == nil {
-		r = httptest.NewRequestWithContext(t.Context(), method, path, nil)
-	} else {
+	return res
+}
+
+func (s *suite) try(ctx context.Context, method, path string, body any, header ...string) (response, error) {
+	var content []byte
+	if body != nil {
+		var err error
+		if content, err = json.Marshal(body); err != nil {
+			return response{}, err
+		}
+	}
+	r := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(content))
+	if body != nil {
 		r.Header.Set("Content-Type", "application/scim+json")
 	}
 	for i := 0; i+1 < len(header); i += 2 {
@@ -104,10 +128,10 @@ func (s *suite) send(t *testing.T, method, path string, body any, header ...stri
 	res := response{code: w.Code, header: w.Header(), text: w.Body.String()}
 	if w.Body.Len() > 0 {
 		if err := json.Unmarshal(w.Body.Bytes(), &res.body); err != nil {
-			t.Fatalf("%s %s: the response is not a JSON object: %v\n%s", method, path, err, res.text)
+			return res, fmt.Errorf("%s %s: status %d with what is not a JSON object: %w\n%s", method, path, res.code, err, res.text)
 		}
 	}
-	return res
+	return res, nil
 }
 
 // must sends a request and stops the test unless it is answered with the status.
@@ -192,30 +216,61 @@ func (s *suite) name() string {
 	return fmt.Sprintf("%s-%d", s.prefix, s.count)
 }
 
+// fresh returns the least of a new user.
+func (s *suite) fresh() object {
+	name := s.name()
+	u := object{"userName": name + "@example.com"}
+	if s.newUser != nil {
+		u = maps.Clone(object(s.newUser()))
+	}
+	if u["externalId"] == nil {
+		u["externalId"] = name
+	}
+	return u
+}
+
+// userName returns a new name for a user.
+func (s *suite) userName() string {
+	name, _ := s.fresh()["userName"].(string)
+	return name
+}
+
+// address returns an email address that no user has or had.
+func (s *suite) address() string { return s.addressOf(s.fresh()) }
+
+func (s *suite) addressOf(u object) string {
+	if emails, _ := u["emails"].(list); len(emails) > 0 {
+		if a, ok := at(emails[0], "value").(string); ok {
+			return a
+		}
+	}
+	if name, _ := u["userName"].(string); strings.Contains(name, "@") {
+		return name
+	}
+	return s.name() + "@example.com"
+}
+
 // user returns a user to create, with the attributes that the schemas declare.
 func (s *suite) user(set object) object {
-	name := s.name()
-	u := object{
-		"schemas":     list{scim.UserSchemaID},
-		"userName":    name + "@example.com",
-		"externalId":  name,
+	u := s.fresh()
+	u["schemas"] = list{scim.UserSchemaID}
+	if s.attributes["emails"] {
+		u["emails"] = list{
+			object{"value": s.addressOf(u), "type": "work", "primary": true},
+			object{"value": s.address(), "type": "home"},
+		}
+	}
+	for k, v := range (object{
 		"active":      true,
 		"displayName": "Ada Lovelace",
 		"title":       "Countess",
 		"name":        object{"givenName": "Ada", "familyName": "Lovelace"},
-		"emails": list{
-			object{"value": name + "@example.com", "type": "work", "primary": true},
-			object{"value": name + "@home.example.com", "type": "home"},
-		},
-	}
-	for k := range u {
-		if k != "schemas" && k != "externalId" && !s.attributes[k] {
-			delete(u, k)
+	}) {
+		if u[k] == nil && s.attributes[k] || k == "name" && s.attributes[k] {
+			u[k] = v
 		}
 	}
-	for k, v := range set {
-		u[k] = v
-	}
+	maps.Copy(u, set)
 	return u
 }
 
@@ -264,7 +319,7 @@ func (s *suite) patch(t *testing.T, path string, ops ...any) object {
 		t.Fatalf("PATCH: status %d\n%s", res.code, res.text)
 	}
 	after := s.must(t, 200, "GET", path, nil)
-	if res.code == 200 && !reflect.DeepEqual(res.body, after) {
+	if res.code == 200 && !same(res.body, after) {
 		t.Errorf("PATCH returned\n%v\nbut the resource is\n%v", res.body, after)
 	}
 	return after
@@ -278,6 +333,30 @@ func at(v any, keys ...string) any {
 	}
 	return v
 }
+
+// contains reports whether got has all that want has. Lists may be in another order.
+func contains(got, want any) bool {
+	switch want := want.(type) {
+	case object:
+		g, ok := got.(object)
+		for k, v := range want {
+			ok = ok && contains(g[k], v)
+		}
+		return ok
+	case list:
+		g, _ := got.(list)
+		for _, v := range want {
+			if !slices.ContainsFunc(g, func(e any) bool { return contains(e, v) }) {
+				return false
+			}
+		}
+		return true
+	}
+	return reflect.DeepEqual(got, want)
+}
+
+// same reports whether two resources are the same but for the order of values.
+func same(a, b object) bool { return contains(a, b) && contains(b, a) }
 
 // values returns the "value" of each of an attribute's values, only those of a type if typ
 // is not empty.
@@ -314,7 +393,7 @@ func (s *suite) testCreate(t *testing.T) {
 		in := s.user(nil)
 		path, created := s.create(t, "/Users", in)
 		for k, want := range in {
-			if k != "schemas" && !reflect.DeepEqual(created[k], want) {
+			if k != "schemas" && !contains(created[k], want) {
 				t.Errorf("%s is %v, want %v", k, created[k], want)
 			}
 		}
@@ -324,12 +403,13 @@ func (s *suite) testCreate(t *testing.T) {
 		if got, _ := at(created, "meta", "location").(string); !strings.HasSuffix(got, path) {
 			t.Errorf("meta.location is %s, want one that ends in %s", got, path)
 		}
-		if got := s.must(t, 200, "GET", path, nil); !reflect.DeepEqual(got, created) {
+		if got := s.must(t, 200, "GET", path, nil); !same(got, created) {
 			t.Errorf("GET returned\n%v\nbut POST\n%v", got, created)
 		}
 	})
 
 	manager := func(r object) any { return at(r, enterprise, "manager", "value") }
+	address, boss := s.address(), s.boss(t)
 	for _, tc := range []struct {
 		name string
 		need []string
@@ -338,9 +418,9 @@ func (s *suite) testCreate(t *testing.T) {
 		want any
 	}{
 		{"boolean in a string", []string{"active"}, object{"active": "False"}, func(r object) any { return r["active"] }, false},
-		{"primary in a string", []string{"emails.primary"}, object{"emails": list{object{"value": "a@example.com", "primary": "True"}}},
+		{"primary in a string", []string{"emails.primary"}, object{"emails": list{object{"value": address, "primary": "True"}}},
 			func(r object) any { return at(r["emails"].(list)[0], "primary") }, true},
-		{"manager as a string", []string{enterprise + ":manager"}, object{enterprise: object{"manager": "26118915"}}, manager, "26118915"},
+		{"manager as a string", []string{enterprise + ":manager"}, object{enterprise: object{"manager": boss}}, manager, boss},
 		{"one value in a list", []string{"title"}, object{"title": list{"Boss"}}, func(r object) any { return r["title"] }, "Boss"},
 		{"null", []string{"title"}, object{"title": nil}, func(r object) any { return r["title"] }, nil},
 		{"unknown attribute", nil, object{"shoeSize": 9}, func(r object) any { return r["shoeSize"] }, nil},
@@ -370,6 +450,15 @@ func (s *suite) testCreate(t *testing.T) {
 	})
 }
 
+// boss returns the id of a user to be a manager, if the schemas have any.
+func (s *suite) boss(t *testing.T) string {
+	if !s.attributes[enterprise+":manager"] {
+		return ""
+	}
+	_, u := s.createUser(t, nil)
+	return fmt.Sprint(u["id"])
+}
+
 func (s *suite) testGet(t *testing.T) {
 	path, created := s.createUser(t, nil)
 	s.refuse(t, 404, "", "GET", "/Users/"+s.name(), nil)
@@ -382,8 +471,14 @@ func (s *suite) testGet(t *testing.T) {
 		t.Errorf("attributes=userName returned others: %v", got)
 	}
 	if s.attributes["emails"] {
-		if emails, _ := got["emails"].(list); len(emails) != 2 || !reflect.DeepEqual(emails[1], object{"value": values(created, "emails", "home")[0]}) {
-			t.Errorf("attributes=emails.value returned %v", got["emails"])
+		want := values(created, "emails", "")
+		if !slices.Equal(slices.Sorted(slices.Values(values(got, "emails", ""))), slices.Sorted(slices.Values(want))) {
+			t.Errorf("attributes=emails.value returned %v, want %v", got["emails"], want)
+		}
+		for _, e := range got["emails"].(list) {
+			if len(e.(object)) != 1 {
+				t.Errorf("attributes=emails.value returned more than that: %v", e)
+			}
 		}
 	}
 
@@ -397,7 +492,15 @@ func (s *suite) testReplace(t *testing.T) {
 	path, created := s.createUser(t, nil)
 	other, _ := s.createUser(t, nil)
 
-	next := object{"schemas": list{scim.UserSchemaID}, "id": "ignored", "userName": s.name() + "@example.com"}
+	next := object{"schemas": list{scim.UserSchemaID}, "id": "ignored", "userName": s.userName()}
+	if s.newUser != nil {
+		// The host may need more than a userName.
+		for k, v := range s.newUser() {
+			if next[k] == nil {
+				next[k] = v
+			}
+		}
+	}
 	replaced := s.must(t, 200, "PUT", path, next)
 	if replaced["userName"] != next["userName"] || replaced["id"] != created["id"] {
 		t.Errorf("PUT returned %v", replaced)
@@ -406,11 +509,12 @@ func (s *suite) testReplace(t *testing.T) {
 		t.Error("PUT changed meta.created")
 	}
 	got := s.must(t, 200, "GET", path, nil)
-	if !reflect.DeepEqual(got, replaced) {
+	if !same(got, replaced) {
 		t.Errorf("GET returned\n%v\nbut PUT\n%v", got, replaced)
 	}
-	for _, name := range []string{"externalId", "title", "emails", "name"} {
-		if got[name] != nil {
+	for _, name := range []string{"externalId", "title", "name", "emails"} {
+		// A host may have something of its own to put there.
+		if v := created[name]; v != nil && next[name] == nil && contains(got[name], v) {
 			t.Errorf("PUT without %s left %v", name, got[name])
 		}
 	}
@@ -418,7 +522,7 @@ func (s *suite) testReplace(t *testing.T) {
 	s.refuse(t, 400, "invalidValue", "PUT", path, object{"externalId": s.name()})
 	s.refuse(t, 409, "uniqueness", "PUT", other, s.user(object{"userName": next["userName"]}))
 	s.refuse(t, 404, "", "PUT", "/Users/"+s.name(), s.user(nil))
-	if after := s.must(t, 200, "GET", path, nil); !reflect.DeepEqual(after, got) {
+	if after := s.must(t, 200, "GET", path, nil); !same(after, got) {
 		t.Errorf("a refused PUT changed\n%v\nto\n%v", got, after)
 	}
 }
@@ -431,9 +535,12 @@ func (s *suite) testPatch(t *testing.T) {
 	get := func(keys ...string) func(object) any {
 		return func(r object) any { return at(r, keys...) }
 	}
+	fullName := func(r object) any { return fmt.Sprint(at(r, "name", "givenName"), " ", at(r, "name", "familyName")) }
 	email := func(typ string) func(object) any {
 		return func(r object) any { return strings.Join(values(r, "emails", typ), " ") }
 	}
+	boss := s.boss(t)
+	changed, added, replaced, primary, only := s.address(), s.address(), s.address(), s.address(), s.address()
 	type ops = []any
 	for _, tc := range []struct {
 		name string
@@ -455,31 +562,31 @@ func (s *suite) testPatch(t *testing.T) {
 		{"no path, dotted key", []string{"name.givenName"}, ops{operation("replace", "", object{"name.givenName": "Augusta"})}, get("name", "givenName"), "Augusta"},
 		{"no path, URN and attribute", []string{department}, ops{operation("replace", "", object{department: "Design"})}, get(enterprise, "department"), "Design"},
 		{"no path, URN object", []string{department}, ops{operation("add", "", object{enterprise: object{"department": "Design"}})}, get(enterprise, "department"), "Design"},
-		{"sub-attribute", []string{"name.givenName"}, ops{operation("replace", "name.givenName", "Augusta")}, get("name"), object{"givenName": "Augusta", "familyName": "Lovelace"}},
-		{"complex attribute merges", []string{"name.givenName"}, ops{operation("replace", "name", object{"givenName": "Augusta"})}, get("name"), object{"givenName": "Augusta", "familyName": "Lovelace"}},
+		{"sub-attribute", []string{"name.givenName"}, ops{operation("replace", "name.givenName", "Augusta")}, fullName, "Augusta Lovelace"},
+		{"complex attribute merges", []string{"name.givenName"}, ops{operation("replace", "name", object{"givenName": "Augusta"})}, fullName, "Augusta Lovelace"},
 		{"URN path", []string{department}, ops{operation("Add", department, "Design")}, get(enterprise, "department"), "Design"},
 		{"URN path in lower case", []string{department}, ops{operation("Add", strings.ToLower(department), "Design")}, get(enterprise, "department"), "Design"},
 		{"URN path with a dot", []string{department}, ops{operation("Add", enterprise+".department", "Design")}, get(enterprise, "department"), "Design"},
 		{"extension removed", []string{department}, ops{operation("Add", department, "Design"), operation("remove", enterprise)}, get(enterprise), nil},
-		{"manager as a string", []string{manager}, ops{operation("Add", manager, "26118915")}, get(enterprise, "manager", "value"), "26118915"},
-		{"empty manager removes", []string{manager}, ops{operation("Add", manager, "26118915"), operation("Replace", manager, "")}, get(enterprise, "manager"), nil},
-		{"filter", []string{"emails"}, ops{operation("Replace", `emails[type eq "home"].value`, "new@example.com")}, email("home"), "new@example.com"},
-		{"filter, add with no match", []string{"emails"}, ops{operation("Add", `emails[type eq "other"].value`, "new@example.com")}, email("other"), "new@example.com"},
-		{"filter, replace with no match", []string{"emails"}, ops{operation("Replace", `emails[type eq "other"].value`, "new@example.com")}, email("other"), "new@example.com"},
+		{"manager as a string", []string{manager}, ops{operation("Add", manager, boss)}, get(enterprise, "manager", "value"), boss},
+		{"empty manager removes", []string{manager}, ops{operation("Add", manager, boss), operation("Replace", manager, "")}, get(enterprise, "manager"), nil},
+		{"filter", []string{"emails"}, ops{operation("Replace", `emails[type eq "home"].value`, changed)}, email("home"), changed},
+		{"filter, add with no match", []string{"emails"}, ops{operation("Add", `emails[type eq "other"].value`, added)}, email("other"), added},
+		{"filter, replace with no match", []string{"emails"}, ops{operation("Replace", `emails[type eq "other"].value`, replaced)}, email("other"), replaced},
 		{"filter, remove", []string{"emails"}, ops{operation("remove", `emails[type eq "work"]`)}, email("work"), ""},
 		{"filter, remove with no match", []string{"emails"}, ops{operation("remove", `emails[type eq "other"]`)}, func(r object) any { return len(values(r, "emails", "")) }, 2},
-		{"new primary", []string{"emails.primary"}, ops{operation("add", "emails", list{object{"value": "new@example.com", "type": "other", "primary": true}})},
+		{"new primary", []string{"emails.primary"}, ops{operation("add", "emails", list{object{"value": primary, "type": "other", "primary": true}})},
 			func(r object) any {
-				var primary []string
+				var all []string
 				for _, v := range r["emails"].(list) {
 					if at(v, "primary") == true {
-						primary = append(primary, fmt.Sprint(at(v, "value")))
+						all = append(all, fmt.Sprint(at(v, "value")))
 					}
 				}
-				return strings.Join(primary, " ")
-			}, "new@example.com"},
-		{"replace all values", []string{"emails"}, ops{operation("replace", "emails", list{object{"value": "new@example.com"}})},
-			func(r object) any { return strings.Join(values(r, "emails", ""), " ") }, "new@example.com"},
+				return strings.Join(all, " ")
+			}, primary},
+		{"replace all values", []string{"emails"}, ops{operation("replace", "emails", list{object{"value": only}})},
+			func(r object) any { return strings.Join(values(r, "emails", ""), " ") }, only},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s.need(t, tc.need...)
@@ -498,7 +605,7 @@ func (s *suite) testPatch(t *testing.T) {
 func (s *suite) testPatchRefused(t *testing.T) {
 	path, before := s.createUser(t, nil)
 	_, other := s.createUser(t, nil)
-	first := operation("replace", "externalId", "changed")
+	first := operation("replace", "externalId", s.name())
 	for _, tc := range []struct {
 		name     string
 		code     int
@@ -516,7 +623,7 @@ func (s *suite) testPatchRefused(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s.refuse(t, tc.code, tc.scimType, "PATCH", path, patchBody(first, tc.op))
-			if after := s.must(t, 200, "GET", path, nil); !reflect.DeepEqual(after, before) {
+			if after := s.must(t, 200, "GET", path, nil); !same(after, before) {
 				t.Errorf("the refused PATCH changed\n%v\nto\n%v", before, after)
 			}
 		})
@@ -529,7 +636,7 @@ func (s *suite) testDelete(t *testing.T) {
 	s.must(t, 204, "DELETE", path, nil)
 	s.refuse(t, 404, "", "GET", path, nil)
 	s.refuse(t, 404, "", "DELETE", path, nil)
-	s.refuse(t, 404, "", "PATCH", path, patchBody(operation("replace", "externalId", "x")))
+	s.refuse(t, 404, "", "PATCH", path, patchBody(operation("replace", "externalId", s.name())))
 	if got := s.find(t, "userName eq "+quote(created["userName"])); len(got) != 0 {
 		t.Errorf("a list still has the deleted user: %v", got)
 	}
@@ -570,7 +677,7 @@ func externalIDs(page object) []string {
 
 func (s *suite) testList(t *testing.T) {
 	var ids []string
-	names := map[string]string{}
+	names, addresses := map[string]string{}, map[string]string{}
 	for i := range 3 {
 		set := object{}
 		if s.attributes["active"] {
@@ -580,6 +687,7 @@ func (s *suite) testList(t *testing.T) {
 		id := fmt.Sprint(u["externalId"])
 		ids = append(ids, id)
 		names[id] = fmt.Sprint(u["userName"])
+		addresses[id] = strings.Join(values(u, "emails", "work"), " ")
 	}
 	all := "(externalId eq " + quote(ids[0]) + " or externalId eq " + quote(ids[1]) + " or externalId eq " + quote(ids[2]) + ")"
 
@@ -593,7 +701,7 @@ func (s *suite) testList(t *testing.T) {
 		{"externalId", nil, "externalId eq " + quote(ids[1]), ids[1:2]},
 		{"externalId is case-exact", nil, "externalId eq " + quote(strings.ToUpper(ids[1])), nil},
 		{"URN and operator in capitals", nil, scim.UserSchemaID + ":userName EQ " + quote(names[ids[1]]), ids[1:2]},
-		{"no match", nil, "userName eq " + quote(s.name()), nil},
+		{"no match", nil, "userName eq " + quote(s.userName()), nil},
 		{"and", nil, "externalId eq " + quote(ids[1]) + " and userName eq " + quote(names[ids[1]]), ids[1:2]},
 		{"and, no match", nil, "externalId eq " + quote(ids[1]) + " and userName eq " + quote(names[ids[2]]), nil},
 		{"or", nil, all, ids},
@@ -602,11 +710,11 @@ func (s *suite) testList(t *testing.T) {
 		{"not", []string{"active"}, all + " and not (active eq true)", ids[:1]},
 		{"ne without a value", []string{"nickName"}, all + ` and nickName ne "x"`, ids},
 		{"present", []string{"nickName"}, all + " and nickName pr", nil},
-		{"starts with", nil, "externalId eq " + quote(ids[1]) + " and userName sw " + quote(s.prefix), ids[1:2]},
+		{"starts with", nil, "externalId eq " + quote(ids[1]) + " and userName sw " + quote(names[ids[1]][:1]), ids[1:2]},
 		{"contains is literal", nil, all + ` and userName co "%"`, nil},
-		{"value path", []string{"emails"}, `emails[type eq "work" and value eq ` + quote(names[ids[1]]) + "]", ids[1:2]},
-		{"value path, no match", []string{"emails"}, `emails[type eq "home" and value eq ` + quote(names[ids[1]]) + "]", nil},
-		{"value path and sub-attribute", []string{"emails"}, `emails[type eq "work"].value eq ` + quote(names[ids[1]]), ids[1:2]},
+		{"value path", []string{"emails"}, `emails[type eq "work" and value eq ` + quote(addresses[ids[1]]) + "]", ids[1:2]},
+		{"value path, no match", []string{"emails"}, `emails[type eq "home" and value eq ` + quote(addresses[ids[1]]) + "]", nil},
+		{"value path and sub-attribute", []string{"emails"}, `emails[type eq "work"].value eq ` + quote(addresses[ids[1]]), ids[1:2]},
 		{"a quote in the value", nil, `userName eq "' or 1=1 --"`, nil},
 	} {
 		t.Run("filter "+tc.name, func(t *testing.T) {
@@ -665,21 +773,30 @@ func (s *suite) testSort(t *testing.T) {
 	if !s.config.Sort.Supported {
 		t.Skip("sorting is not supported")
 	}
-	names := map[string]string{}
-	var terms []string
+	var names, terms []string
 	for _, prefix := range []string{"b", "C", "a"} {
-		_, u := s.createUser(t, object{"userName": prefix + s.name()})
-		names[fmt.Sprint(u["externalId"])] = prefix
+		name := s.userName()
+		if s.newUser == nil {
+			name = prefix + name
+		}
+		_, u := s.createUser(t, object{"userName": name})
+		names = append(names, name)
 		terms = append(terms, "externalId eq "+quote(u["externalId"]))
 	}
-	for order, want := range map[string]string{"": "abC", "ascending": "abC", "descending": "Cba"} {
-		page := s.query(t, url.Values{"filter": {strings.Join(terms, " or ")}, "sortBy": {"userName"}, "sortOrder": {order}})
-		got := ""
-		for _, id := range externalIDs(page) {
-			got += names[id]
+	// Letter case does not matter to a userName.
+	slices.SortFunc(names, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+	for _, order := range []string{"", "ascending", "descending"} {
+		if order == "descending" {
+			slices.Reverse(names)
 		}
-		if got != want {
-			t.Errorf("sortOrder=%s gave %s, want %s", order, got, want)
+		page := s.query(t, url.Values{"filter": {strings.Join(terms, " or ")}, "sortBy": {"userName"}, "sortOrder": {order}})
+		var got []string
+		resources, _ := page["Resources"].(list)
+		for _, r := range resources {
+			got = append(got, fmt.Sprint(at(r, "userName")))
+		}
+		if !slices.Equal(got, names) {
+			t.Errorf("sortOrder=%s gave %v, want %v", order, got, names)
 		}
 	}
 }
@@ -709,10 +826,23 @@ func (s *suite) testETag(t *testing.T) {
 	s.refuse(t, 412, "", "PATCH", path, patchBody(operation("replace", "externalId", s.name())), "If-Match", old)
 	s.refuse(t, 412, "", "PUT", path, s.user(nil), "If-Match", old)
 	s.refuse(t, 412, "", "DELETE", path, nil, "If-Match", old)
-	if after := s.must(t, 200, "GET", path, nil, "If-None-Match", old); !reflect.DeepEqual(after, current) {
+	if after := s.must(t, 200, "GET", path, nil, "If-None-Match", old); !same(after, current) {
 		t.Errorf("a refused request changed\n%v\nto\n%v", current, after)
 	}
 	s.must(t, 204, "DELETE", path, nil, "If-Match", fmt.Sprint(at(current, "meta", "version")))
+
+	if !s.groups {
+		return
+	}
+	// These may be another store, and a Patcher.
+	path, created = s.create(t, "/Groups", object{"displayName": s.name()})
+	old = fmt.Sprint(at(created, "meta", "version"))
+	s.patch(t, path, operation("replace", "displayName", s.name()))
+	name := at(s.must(t, 200, "GET", path, nil), "displayName")
+	s.refuse(t, 412, "", "PATCH", path, patchBody(operation("replace", "displayName", s.name())), "If-Match", old)
+	if after := s.must(t, 200, "GET", path, nil); after["displayName"] != name {
+		t.Errorf("a refused PATCH changed displayName from %v to %v", name, after["displayName"])
+	}
 }
 
 func (s *suite) testGroups(t *testing.T) {
@@ -819,9 +949,17 @@ func (s *suite) testConcurrentPatch(t *testing.T) {
 	var wg sync.WaitGroup
 	for _, id := range want {
 		wg.Go(func() {
-			res := s.send(t, "PATCH", path, patchBody(operation("add", "members", list{object{"value": id}})))
-			if res.code != 200 && res.code != 204 {
-				t.Errorf("PATCH: status %d\n%s", res.code, res.text)
+			var res response
+			var err error
+			// A host may answer 409 to one of two transactions that meet.
+			for range 10 * n {
+				res, err = s.try(t.Context(), "PATCH", path, patchBody(operation("add", "members", list{object{"value": id}})))
+				if err != nil || res.code != 409 {
+					break
+				}
+			}
+			if err != nil || res.code != 200 && res.code != 204 {
+				t.Errorf("PATCH: status %d, %v\n%s", res.code, err, res.text)
 			}
 		})
 	}
