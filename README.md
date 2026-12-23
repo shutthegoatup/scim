@@ -87,8 +87,8 @@ extension, a `Patcher`, and a [filter to SQL](https://pkg.go.dev/github.com/shut
   paths that it does not know, such as `/users`, too. Say what the middleware expects in
   `Config.AuthenticationSchemes`. `scim.WriteError` refuses a request in SCIM's form.
 - **Authorization by method and path**, if you do that, has two exceptions to know. A POST to
-  `/Users/.search` only reads, and must need no more than a GET of `/Users`. A POST to `/Bulk` does whatever its operations say, to any resource
-  type. Bulk requests are off unless you set `Config.MaxBulkOperations`.
+  `/Users/.search` only reads, and must need no more than a GET of `/Users`. A POST to `/Bulk` does
+  whatever its operations say, to any resource type. Bulk requests are off unless you set `Config.MaxBulkOperations`.
 - **Its own address.** Without `Config.BaseURL` the handler takes the links in its answers from the
   request, whose `Host` header is the client's to choose. Set it.
 - **Timeouts and panics.** Set `ReadTimeout`, `WriteTimeout` and `MaxHeaderBytes` on your
@@ -185,9 +185,9 @@ On purpose:
   `type`, or the same member: one given another `type` loses them. Those of a value without a `value`,
   such as a postal address, stay when a PATCH changes a part of it and go when a PUT replaces it.
 - Each `$ref` of a member, group or manager is the handler's to make: one in a request, such as
-  `manager.$ref`, is ignored. A store need not return any, and one
-  that it does return is shown as it is. The handler's is left out if the resource type cannot be told, as for a member without a `type` where both users
-  and groups are served.
+  `manager.$ref`, is ignored. A store need not return any, and one that it does return is shown as it
+  is. The handler's is left out if the resource type cannot be told, as for a member without a `type`
+  where both users and groups are served.
 - `If-Match` compares weakly, as the RFC's examples need, though HTTP does not.
   A malformed one matches nothing: 412.
 - PUT keeps an immutable attribute that the client left out.
