@@ -111,6 +111,21 @@ func TestMalformedValues(t *testing.T) {
 }
 
 // TestCreatedValues checks what an operation may put in a value that its filter did not find.
+// TestRemovedByValue checks that what stands beside the "value" of a value to remove, which
+// says all that is needed, does not matter.
+func TestRemovedByValue(t *testing.T) {
+	h := newServer(t)
+	for _, beside := range []string{`"display": null`, `"display": ""`, `"type": []`, `"$ref": null`, `"primary": null`, `"shoeSize": {}`, `"display": "", "type": null`, `"display": 1`} {
+		body := patchOps(`{"op": "remove", "path": "%s", "value": [{` + beside + `, "value": "%s"}]}`)
+		group := create(t, h, "/Groups", fullGroup)
+		equal(t, must(t, h, 200, "PATCH", group, fmt.Sprintf(body, "members", "a")), `{"displayName": "G", "members": [{"value": "b"}]}`)
+		user := create(t, h, "/Users", fullUser)
+		got := must(t, h, 200, "PATCH", user+"?attributes=emails", fmt.Sprintf(body, "emails", "a@example.com"))
+		equal(t, got, `{"emails": [{"value": "b@example.com", "type": "home"}]}`)
+		must(t, h, 204, "DELETE", user, "")
+	}
+}
+
 func TestCreatedValues(t *testing.T) {
 	users := scim.Users(newStore())
 	for i := range users.Schema.Attributes {

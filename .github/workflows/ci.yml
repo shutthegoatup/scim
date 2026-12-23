@@ -29,6 +29,8 @@ jobs:
       - run: go vet ./...
       - run: go mod tidy -diff
       - run: go test -race -shuffle=on -cover ./...
+      - name: check that work grows in proportion to the request, which -race leaves out
+        run: go test -count=1 -run '^TestWorkGrowsWithTheRequest$' .
       - name: fuzz for a short while
         run: |
           go test -run '^$' -fuzz '^FuzzParse$' -fuzztime 20s ./filter

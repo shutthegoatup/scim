@@ -14,13 +14,15 @@ go vet ./...
 golangci-lint run
 go mod tidy -diff
 go test -race -shuffle=on ./...
+go test -run TestWorkGrowsWithTheRequest .
 ```
 
 - Add a test that fails without your change.
 - For something a provider sends, add the request to `testdata/providers` with the URL of the page
   that documents it. If `scimtest.Run` can check it too, add it there, so that hosts test their
   stores with it.
-- Work must grow in proportion to the request: see `TestWorkGrowsWithTheRequest`.
+- Work must grow in proportion to the request: see `TestWorkGrowsWithTheRequest`,
+  which is left out with `-race`.
 - A new leniency or difference from the RFCs goes in the README's lists.
 - The package depends on the standard library alone. A dependency has to earn its place.
 - Title the pull request as a [Conventional Commits](https://www.conventionalcommits.org/)

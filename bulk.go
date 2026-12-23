@@ -2,6 +2,8 @@ package scim
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -61,9 +63,6 @@ func (h *handler) bulk(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	for _, op := range b.ops {
-		if err := r.Context().Err(); err != nil {
-			return err
-		}
 		if b.stopped() {
 			break
 		}
@@ -75,10 +74,13 @@ func (h *handler) bulk(w http.ResponseWriter, r *http.Request) error {
 			responses = append(responses, op.response)
 		}
 	}
-	return writeJSON(w, http.StatusOK, map[string]any{
+	// As in writeError, a detail may not be UTF-8. It must not hide what has been saved.
+	content, _ := json.Marshal(map[string]any{
 		"schemas":    []any{"urn:ietf:params:scim:api:messages:2.0:BulkResponse"},
 		"Operations": responses,
-	})
+	}, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	write(w, http.StatusOK, content)
+	return nil
 }
 
 func (b *bulkRequest) read(body any) error {
@@ -124,12 +126,15 @@ func (b *bulkRequest) read(body any) error {
 		}
 	}
 	for _, op := range b.ops {
-		op.replaceData(func(s string) string {
+		err := op.replaceData(func(s string) string {
 			if ref, ok := strings.CutPrefix(s, bulkIDPrefix); ok {
 				op.refs = append(op.refs, ref)
 			}
 			return s
 		})
+		if err != nil {
+			return err
+		}
 		if _, id, ok := splitPath(op.path); ok {
 			if ref, ok := strings.CutPrefix(id, bulkIDPrefix); ok {
 				op.refs = append(op.refs, ref)
@@ -186,6 +191,9 @@ func (b *bulkRequest) run(ctx context.Context, op *bulkOperation) {
 }
 
 func (b *bulkRequest) resolveAndDo(ctx context.Context, op *bulkOperation) (result, error) {
+	if ctx.Err() != nil {
+		return result{}, &Error{Status: http.StatusServiceUnavailable, Detail: "The request was cancelled before this operation"}
+	}
 	for _, ref := range op.refs {
 		create := b.creates[ref]
 		if create == nil {
@@ -199,7 +207,9 @@ func (b *bulkRequest) resolveAndDo(ctx context.Context, op *bulkOperation) (resu
 			return result{}, &Error{Status: http.StatusConflict, Detail: fmt.Sprintf("The resource with the bulkId %q was not created", ref)}
 		}
 	}
-	op.replaceData(b.resolve)
+	if err := op.replaceData(b.resolve); err != nil {
+		return result{}, err
+	}
 
 	t, id, ok := b.target(op)
 	if !ok {
@@ -267,14 +277,15 @@ func splitPath(path string) (endpoint, id string, ok bool) {
 }
 
 // replaceData replaces the strings in the operation's data, and those in the filters of a
-// PATCH operation's paths. It leaves the keys of objects alone unless they are such paths.
-func (op *bulkOperation) replaceData(f func(string) string) {
+// PATCH operation's paths. It leaves the keys of objects alone unless they are such paths, and
+// refuses two that become the same.
+func (op *bulkOperation) replaceData(f func(string) string) error {
 	op.data = replaceStrings(op.data, f)
 	m, _ := op.data.(map[string]any)
 	v, _ := member(m, "Operations")
 	list, _ := v.([]any)
 	if op.method != http.MethodPatch {
-		return
+		return nil
 	}
 	for _, v := range list {
 		m, _ := v.(map[string]any)
@@ -285,14 +296,20 @@ func (op *bulkOperation) replaceData(f func(string) string) {
 			case strings.EqualFold(name, "value"):
 				value, _ := v.(map[string]any)
 				for _, key := range sortedKeys(value) {
-					if path := replaceInPath(key, f); path != key {
-						value[path] = value[key]
-						delete(value, key)
+					path := replaceInPath(key, f)
+					if path == key {
+						continue
 					}
+					if _, ok := value[path]; ok {
+						return badRequest(TypeInvalidSyntax, "The path %s is there twice", path)
+					}
+					value[path] = value[key]
+					delete(value, key)
 				}
 			}
 		}
 	}
+	return nil
 }
 
 // replaceStrings returns a copy of v with every string in it, but for the keys, replaced.

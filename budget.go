@@ -6,7 +6,7 @@ import (
 	"github.com/shutthegoatup/scim/filter"
 )
 
-// budget is the work that a request may still cause. Most requests take time in proportion to
+// budget is the work that a request may still cause, up to the point where a change is saved. Most requests take time in proportion to
 // their size and to that of one resource. A few can multiply the two, such as a PATCH of many
 // filters on a group with many members, and are refused when they go too far.
 type budget int

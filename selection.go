@@ -1,7 +1,6 @@
 package scim
 
 import (
-	"context"
 	"maps"
 	"slices"
 	"strings"
@@ -67,11 +66,11 @@ func (s Selection) includes(urn string, a, sub *Attribute) bool {
 }
 
 // valueFilter returns the test for the values of a multi-valued attribute that pass the filters
-// the client put in the attribute's name, as in attributes=emails[type eq "work"], and what it
-// costs for each. The test is nil if they all do.
-func (s Selection) valueFilter(urn string, a *Attribute) (test func(v any) bool, cost int) {
+// the client put in the attribute's name, as in attributes=emails[type eq "work"]. It is nil if
+// they all do.
+func (s Selection) valueFilter(urn string, a *Attribute) func(v any) bool {
 	if a.Returned == ReturnedAlways {
-		return nil, 0
+		return nil
 	}
 	matchers := func(paths []filter.Path) (tests []func(v any) bool, all bool) {
 		for _, p := range paths {
@@ -81,7 +80,6 @@ func (s Selection) valueFilter(urn string, a *Attribute) (test func(v any) bool,
 				all = true
 			default:
 				tests = append(tests, valueMatcher(p.Filter))
-				cost += terms(p.Filter)
 			}
 		}
 		return tests, all
@@ -94,14 +92,18 @@ func (s Selection) valueFilter(urn string, a *Attribute) (test func(v any) bool,
 	// A path to a sub-attribute excludes no whole value.
 	exclude, _ := matchers(slices.DeleteFunc(slices.Clone(s.exclude), func(p filter.Path) bool { return p.Sub != "" }))
 	if all && exclude == nil {
-		return nil, 0
+		return nil
 	}
-	return func(v any) bool { return (all || matches(only, v)) && !matches(exclude, v) }, cost
+	return func(v any) bool { return (all || matches(only, v)) && !matches(exclude, v) }
 }
 
 // maxNames limits the names in each of attributes and excludedAttributes. The User and its
 // extension have about a hundred, sub-attributes too.
 const maxNames = 1000
+
+// maxTerms limits the comparisons in the filters of attributes and excludedAttributes. An
+// answer must stay cheap to make, because a change is saved by then and cannot be refused.
+const maxTerms = 10
 
 // selection resolves the attributes and excludedAttributes of a request. Names that the
 // schemas don't have are left out.
@@ -114,8 +116,24 @@ func (t *ResourceType) selection(only, exclude []filter.Path) (Selection, error)
 	if s.only, err = t.appendPaths(s.only, only); err != nil {
 		return Selection{}, err
 	}
-	s.exclude, err = t.appendPaths(nil, exclude)
-	return s, err
+	if s.exclude, err = t.appendPaths(nil, exclude); err != nil {
+		return Selection{}, err
+	}
+	if s.terms() > maxTerms {
+		return Selection{}, badRequest(TypeTooMany, "The filters in attributes and excludedAttributes can have at most %d comparisons", maxTerms)
+	}
+	return s, nil
+}
+
+// terms counts the comparisons that the selection makes with each value of a list.
+func (s Selection) terms() int {
+	n := 0
+	for _, p := range slices.Concat(s.only, s.exclude) {
+		if p.Filter != nil {
+			n += terms(p.Filter)
+		}
+	}
+	return n
 }
 
 func (t *ResourceType) appendPaths(paths, add []filter.Path) ([]filter.Path, error) {
@@ -151,10 +169,7 @@ func (t *ResourceType) appendPaths(paths, add []filter.Path) ([]filter.Path, err
 
 // present shapes a normalized resource for a client: what the selection includes, in the
 // schemas' terms, with what the handler supplies itself.
-func (h *handler) present(ctx context.Context, b *budget, base string, t *ResourceType, r Resource, sel Selection) (Resource, error) {
-	if err := b.spend(ctx, 0); err != nil {
-		return nil, err
-	}
+func (h *handler) present(base string, t *ResourceType, r Resource, sel Selection) Resource {
 	p := presenter{h: h, base: base, selection: sel}
 	meta := map[string]any{}
 	if m, ok := r["meta"].(map[string]any); ok {
@@ -167,26 +182,16 @@ func (h *handler) present(ctx context.Context, b *budget, base string, t *Resour
 	}
 	common := map[string]any{"id": r["id"], "externalId": r["externalId"], "meta": meta}
 
-	picked, err := p.pick(ctx, b, "", commonAttributes, common)
-	if err != nil {
-		return nil, err
-	}
-	out := Resource(picked)
-	if picked, err = p.pick(ctx, b, "", t.Schema.Attributes, r); err != nil {
-		return nil, err
-	}
-	maps.Copy(out, picked)
+	out := Resource(p.pick("", commonAttributes, common))
+	maps.Copy(out, p.pick("", t.Schema.Attributes, r))
 	for _, e := range t.Extensions {
 		values, _ := r[e.Schema.ID].(map[string]any)
-		if picked, err = p.pick(ctx, b, e.Schema.ID, e.Schema.Attributes, values); err != nil {
-			return nil, err
-		}
-		if len(picked) > 0 {
+		if picked := p.pick(e.Schema.ID, e.Schema.Attributes, values); len(picked) > 0 {
 			out[e.Schema.ID] = picked
 		}
 	}
 	out["schemas"] = t.schemas(out)
-	return out, nil
+	return out
 }
 
 // schemas lists the schemas whose attributes a resource has.
@@ -206,7 +211,7 @@ type presenter struct {
 	selection Selection
 }
 
-func (p presenter) pick(ctx context.Context, b *budget, urn string, attrs []Attribute, values map[string]any) (map[string]any, error) {
+func (p presenter) pick(urn string, attrs []Attribute, values map[string]any) map[string]any {
 	out := map[string]any{}
 	for i := range attrs {
 		a := &attrs[i]
@@ -222,12 +227,7 @@ func (p presenter) pick(ctx context.Context, b *budget, urn string, attrs []Attr
 			}
 			continue
 		}
-		passes, cost := p.selection.valueFilter(urn, a)
-		if passes != nil {
-			if err := b.spend(ctx, cost*size(list)); err != nil {
-				return nil, err
-			}
-		}
+		passes := p.selection.valueFilter(urn, a)
 		picked := make([]any, 0, len(list))
 		for _, v := range list {
 			if passes == nil || passes(v) {
@@ -240,7 +240,7 @@ func (p presenter) pick(ctx context.Context, b *budget, urn string, attrs []Attr
 			out[a.Name] = picked
 		}
 	}
-	return out, nil
+	return out
 }
 
 // subPicker returns a function that leaves out the sub-attributes of a complex value that are

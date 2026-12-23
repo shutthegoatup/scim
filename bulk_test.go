@@ -201,3 +201,36 @@ func TestBulkPatch204(t *testing.T) {
 		t.Errorf("got %v, want %v", ops[0], want)
 	}
 }
+
+// TestBulkPathsThatBecomeTheSame checks that keys are compared once references are resolved.
+func TestBulkPathsThatBecomeTheSame(t *testing.T) {
+	for value, want := range map[string]string{
+		`{"members[value eq \"bulkId:a\"].display": "1", "members[value eq \"bulkId:b\"].display": "2"}`:   "201 201 200",
+		`{"members[value eq \"bulkId:a\"].display": "1", "members[value EQ \"bulkId:a\"].display": "2"}`:   "201 201 400",
+		`{"members[value eq \"bulkId:a\"].display": "1", "members[(value eq \"bulkId:a\")].display": "2"}`: "201 201 400",
+		`{"members[value eq \"bulkId:a\"].display": "1", "MEMBERS[value eq \"bulkId:a\"].display": "2"}`:   "201 201 400",
+		`{"members[value eq \"x\"].display": "1", "members[value EQ \"x\"].display": "2"}`:                 "201 201 400",
+	} {
+		h := newServer(t)
+		group := create(t, h, "/Groups", `{"displayName": "G"}`)
+		ops := sendBulk(t, h, `{"Operations": [
+			{"method": "POST", "path": "/Users", "bulkId": "a", "data": {"userName": "a"}},
+			{"method": "POST", "path": "/Users", "bulkId": "b", "data": {"userName": "b"}},
+			{"method": "PATCH", "path": "`+group+`", "data": {"Operations": [
+				{"op": "add", "path": "members", "value": ["bulkId:a", "bulkId:b", "x"]}, {"op": "replace", "value": `+value+`}]}}]}`)
+		if got := statuses(ops); got != want {
+			t.Errorf("%s: statuses %s, want %s\n%v", value, got, want, ops[2])
+		}
+	}
+}
+
+func TestBulkIDThatNoStoreHas(t *testing.T) {
+	store := &patcher{Store: newStore()}
+	h := newHandler(t, scim.Config{MaxBulkOperations: 10, ResourceTypes: []scim.ResourceType{scim.Groups(store)}})
+	ops := sendBulk(t, h, `{"Operations": [
+		{"method": "PATCH", "path": "/Groups/a%00", "data": {"Operations": [{"op": "add", "path": "externalId", "value": "x"}]}},
+		{"method": "PATCH", "path": "/Groups/a%ff", "data": {"Operations": [{"op": "add", "path": "externalId", "value": "x"}]}}]}`)
+	if got := statuses(ops); got != "404 404" || store.ops != nil {
+		t.Errorf("statuses %s, and the store was given %v", got, store.ops)
+	}
+}

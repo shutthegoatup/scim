@@ -311,6 +311,8 @@ func TestQuery(t *testing.T) {
 		{"sortBy=parts&sortOrder=Descending", 1, 10, filter.Attr{Name: "parts", Sub: "value"}, true},
 		{"sortBy=" + colorURN + ":shade&sortOrder=ascending", 1, 10, filter.Attr{Schema: colorURN, Name: "shade"}, false},
 		{"sortOrder=descending", 1, 10, filter.Attr{}, false},
+		{"startIndex=&count=&sortBy=&sortOrder=", 1, 10, filter.Attr{}, false},
+		{"startIndex=2&startIndex=3&count=4&count=5&sortBy=label&sortBy=code", 2, 4, filter.Attr{Name: "label"}, false},
 	} {
 		must(t, h, 200, "GET", "/Widgets?"+tc.query, "")
 		if got.StartIndex != tc.start || got.Count != tc.count || got.SortBy != tc.sortBy || got.Descending != tc.descending {
@@ -439,6 +441,16 @@ func TestLimits(t *testing.T) {
 	must(t, h, 200, "POST", "/Bulk", `{"Operations": [`+bulkOp+","+bulkOp+`]}`)
 	refuse(t, h, 413, "", "POST", "/Bulk", `{"Operations": [`+bulkOp+","+bulkOp+","+bulkOp+`]}`)
 	refuse(t, h, 400, "invalidFilter", "POST", "/Users/.search", `{"filter": "`+strings.Repeat("(", 40)+`"}`)
+}
+
+func TestDefaultLimitOfPatchOperations(t *testing.T) {
+	h := newServer(t)
+	path := create(t, h, "/Users", `{"userName": "a"}`)
+	titles := func(n int) string {
+		return patchOps(repeat(n, object(`{"op": "replace", "path": "title", "value": "%d"}`)))
+	}
+	must(t, h, 200, "PATCH", path, titles(1000))
+	refuse(t, h, 400, "invalidValue", "PATCH", path, titles(1001))
 }
 
 func TestETag(t *testing.T) {

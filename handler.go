@@ -335,11 +335,7 @@ func (h *handler) get(w http.ResponseWriter, r *http.Request, t *ResourceType) e
 		write(w, http.StatusNotModified, nil)
 		return nil
 	}
-	shown, err := h.present(r.Context(), newBudget(), base, t, stored, sel)
-	if err != nil {
-		return err
-	}
-	return writeJSON(w, http.StatusOK, shown, "Location", loc, "ETag", tag)
+	return writeJSON(w, http.StatusOK, h.present(base, t, stored, sel), "Location", loc, "ETag", tag)
 }
 
 // checkID refuses an id that no store has, but that databases answer with an error.
@@ -434,8 +430,9 @@ func (h *handler) change(
 	return writeJSON(w, res.status, res.resource, "Location", loc, "ETag", res.version)
 }
 
-// respond makes the answer to a change from the resource that a store returned for it.
-func (h *handler) respond(ctx context.Context, c change, status int, stored Resource, err error) (result, error) {
+// respond makes the answer to a change from the resource that a store returned for it. The
+// change is saved by then, so that only a mistake of the store's is still an error.
+func (h *handler) respond(c change, status int, stored Resource, err error) (result, error) {
 	if err != nil {
 		return result{}, err
 	}
@@ -447,9 +444,9 @@ func (h *handler) respond(ctx context.Context, c change, status int, stored Reso
 	}
 	res := result{status: status, id: stored.ID(), version: etag(stored.version())}
 	if !c.brief {
-		res.resource, err = h.present(ctx, c.budget, c.base, c.resourceType, stored, c.selection)
+		res.resource = h.present(c.base, c.resourceType, stored, c.selection)
 	}
-	return res, err
+	return res, nil
 }
 
 func (h *handler) create(ctx context.Context, c change) (result, error) {
@@ -458,7 +455,7 @@ func (h *handler) create(ctx context.Context, c change) (result, error) {
 		return result{}, err
 	}
 	stored, err := c.resourceType.Store.Create(ctx, next, c.selection)
-	return h.respond(ctx, c, http.StatusCreated, stored, err)
+	return h.respond(c, http.StatusCreated, stored, err)
 }
 
 func (h *handler) replace(ctx context.Context, c change) (result, error) {
@@ -469,7 +466,7 @@ func (h *handler) replace(ctx context.Context, c change) (result, error) {
 	stored, err := c.update(ctx, func(current Resource) (Resource, error) {
 		return c.resourceType.replace(current, next)
 	})
-	return h.respond(ctx, c, http.StatusOK, stored, err)
+	return h.respond(c, http.StatusOK, stored, err)
 }
 
 func (h *handler) modify(ctx context.Context, c change) (result, error) {
@@ -484,25 +481,30 @@ func (h *handler) modify(ctx context.Context, c change) (result, error) {
 		if err == nil {
 			err = c.match.Check(stored.metaVersion())
 		}
-		return h.respond(ctx, c, http.StatusOK, stored, err)
+		return h.respond(c, http.StatusOK, stored, err)
 	}
 	if p, ok := t.Store.(Patcher); ok {
 		stored, err := p.Patch(ctx, c.id, ops, c.match, c.selection)
 		if err == nil && stored == nil {
+			none := result{status: http.StatusNoContent, id: c.id}
 			if c.brief || c.selection.only == nil && c.selection.exclude == nil {
-				return result{status: http.StatusNoContent, id: c.id}, nil
+				return none, nil
 			}
-			stored, err = t.Store.Get(ctx, c.id, c.selection)
-			return h.respond(ctx, c, http.StatusOK, stored, err)
+			if stored, err = t.Store.Get(ctx, c.id, c.selection); err != nil {
+				// The change is saved, so that this can only be logged.
+				_ = h.clientError(ctx, http.MethodPatch, t.Endpoint+"/"+c.id, err)
+				return none, nil
+			}
+			return h.respond(c, http.StatusOK, stored, err)
 		}
 		if !errors.Is(err, errors.ErrUnsupported) {
-			return h.respond(ctx, c, http.StatusOK, stored, err)
+			return h.respond(c, http.StatusOK, stored, err)
 		}
 	}
 	stored, err := c.update(ctx, func(current Resource) (Resource, error) {
 		return t.patch(ctx, c.budget, current, ops)
 	})
-	return h.respond(ctx, c, http.StatusOK, stored, err)
+	return h.respond(c, http.StatusOK, stored, err)
 }
 
 // update has the store change a resource, once its version is checked.
@@ -516,12 +518,11 @@ func (c change) update(ctx context.Context, apply func(Resource) (Resource, erro
 		if err != nil {
 			return nil, err
 		}
+		defer c.budget.owe(size(map[string]any(current)))
 		if err := c.match.Check(current.version()); err != nil {
 			return nil, err
 		}
-		next, err := apply(current)
-		c.budget.owe(size(map[string]any(current)))
-		return next, err
+		return apply(current)
 	})
 }
 
@@ -693,9 +694,10 @@ func (h *handler) query(w http.ResponseWriter, r *http.Request, t *ResourceType,
 		if res, err = fromStore(res); err != nil {
 			return err
 		}
-		if resources[i], err = h.present(r.Context(), b, base, t, res, q.Selection); err != nil {
+		if err := b.spend(r.Context(), q.Selection.terms()*size(map[string]any(res))); err != nil {
 			return err
 		}
+		resources[i] = h.present(base, t, res, q.Selection)
 	}
 	return writeJSON(w, http.StatusOK, listResponse(resources, page.Total, q.StartIndex))
 }

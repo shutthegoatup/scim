@@ -96,8 +96,9 @@ var patchCases = []struct {
 	},
 }
 
-// FuzzPatcher checks that a Patcher and Store.Update refuse the same requests, and that the
-// operations which a Patcher is given do what the client's would have.
+// FuzzPatcher checks that a Patcher and Store.Update refuse the same requests, though maybe for
+// another of their mistakes, and that the operations which a Patcher is given do what the
+// client's would have.
 func FuzzPatcher(f *testing.F) {
 	random := rand.New(rand.NewPCG(1, 2))
 	for range 1000 {
@@ -130,36 +131,36 @@ func FuzzPatcher(f *testing.F) {
 		types := func(store scim.Store) []scim.ResourceType {
 			return []scim.ResourceType{scim.Users(store), scim.Groups(store), widgets(store)}
 		}
-		run := func(h http.Handler) (status int, scimType any, before, after map[string]any) {
+		run := func(h http.Handler) (status int, before, after map[string]any) {
 			path := create(t, h, pc.endpoint, pc.body)
 			before = must(t, h, 200, "GET", path, "")
 			w := send(t, h, "PATCH", path, request)
 			after = must(t, h, 200, "GET", path, "")
-			if w.Code >= 400 {
-				scimType = decodeObject(t, w.Body.String())["scimType"]
-				if !reflect.DeepEqual(after, before) {
-					t.Errorf("%s was refused, but changed\n%v\nto\n%v", request, before, after)
-				}
+			if w.Code >= 400 && !reflect.DeepEqual(after, before) {
+				t.Errorf("%s was refused, but changed\n%v\nto\n%v", request, before, after)
 			}
 			for _, r := range []map[string]any{before, after} {
 				delete(r, "id")
 				delete(r, "meta")
 			}
-			return w.Code, scimType, before, after
+			return w.Code, before, after
 		}
-		status, scimType, _, after := run(newHandler(t, scim.Config{ResourceTypes: types(newStore())}))
+		status, _, after := run(newHandler(t, scim.Config{ResourceTypes: types(newStore())}))
 		if status >= 500 {
 			t.Fatalf("%s: status %d", request, status)
 		}
 
 		store := &scimtest.Store{}
 		patcher := &replaying{Store: store, t: t, path: pc.endpoint, handler: newHandler(t, scim.Config{ResourceTypes: types(store)})}
-		status2, scimType2, before2, after2 := run(newHandler(t, scim.Config{ResourceTypes: types(patcher)}))
+		status2, before2, after2 := run(newHandler(t, scim.Config{ResourceTypes: types(patcher)}))
 		if status2 == 204 {
 			status2 = 200
 		}
-		if status != status2 || scimType != scimType2 || !reflect.DeepEqual(after, after2) {
-			t.Errorf("%s on\n%v\nUpdate: %d %v\n%v\nPatcher: %d %v\n%v", request, before2, status, scimType, after, status2, scimType2, after2)
+		if status == 400 && status2 == 400 {
+			return // They may find different mistakes first.
+		}
+		if status != status2 || !reflect.DeepEqual(after, after2) {
+			t.Errorf("%s on\n%v\nUpdate: %d %v\nPatcher: %d %v", request, before2, status, after, status2, after2)
 		}
 	})
 }

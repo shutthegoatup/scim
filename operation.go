@@ -18,7 +18,8 @@ import (
 //   - Value has the attribute's type, as [Resource] documents: see [Operation.Decode]. For a
 //     multi-valued attribute as a whole it is a []any without duplicates, never empty.
 //   - The removal of an extension has become a Remove of each of its attributes, also of those
-//     that are required while the extension is there.
+//     that are required while the extension is there. It is refused if one is WriteOnly or a
+//     Boolean, which can only be replaced.
 //   - A null value or an empty list has become a Remove. Members removed by listing them in
 //     the value have become a filter: remove members[value eq "a" or value eq "b"], for which
 //     [filter.AnyOf] gives the ids. Members added in several operations in a row, or removed
@@ -201,6 +202,11 @@ func (r *operationReader) readKeys(seen names, op Op, prefix string, attrs map[s
 			continue
 		}
 		if attrs[key] == nil {
+			if found.urn != "" {
+				if err := r.readExtension(op, found, nil); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		obj, err := object(attrs[key], key)
@@ -259,7 +265,7 @@ func (r *operationReader) readExtension(op Op, ext target, value any) error {
 		if found.attr.Mutability == ReadOnly {
 			continue
 		}
-		if err := r.append(Operation{Remove, filter.Path{Attr: found.name()}, nil, found}); err != nil {
+		if err := r.remove(Operation{Remove, filter.Path{Attr: found.name()}, nil, found}); err != nil {
 			return err
 		}
 	}
@@ -336,11 +342,16 @@ func one(name string, v any) (any, error) {
 }
 
 func (r *operationReader) readRemoval(o Operation) error {
-	leaf := o.target.leaf()
-	switch {
-	case leaf.Required && (o.Path.Filter == nil || o.target.sub != nil):
+	if o.target.leaf().Required && (o.Path.Filter == nil || o.target.sub != nil) {
 		return badRequest(TypeMutability, "The attribute %s is required", o.Path.Attr)
-	case leaf.Mutability == WriteOnly:
+	}
+	return r.remove(o)
+}
+
+// remove appends the removal of an attribute, which may be required if its extension goes too.
+func (r *operationReader) remove(o Operation) error {
+	switch {
+	case o.target.leaf().Mutability == WriteOnly:
 		return badRequest(TypeMutability, "The attribute %s is writeOnly and can only be replaced", o.Path.Attr)
 	case o.target.boolean():
 		return badRequest(TypeMutability, "The attribute %s is true or false and can only be replaced", o.Path.Attr)
@@ -445,13 +456,13 @@ func (o Operation) listedValue(v any) (filter.Expr, error) {
 	if err != nil {
 		return nil, err
 	}
+	if i := slices.IndexFunc(keys, func(key string) bool { return attr.sub(key).Name == "value" }); i >= 0 {
+		return equal(attr.sub("value"), "value", m[keys[i]])
+	}
 	var all filter.And
 	for _, key := range keys {
 		sub := attr.sub(key)
 		term, err := equal(sub, sub.Name, m[key])
-		if sub.Name == "value" {
-			return term, err
-		}
 		if err != nil {
 			return nil, err
 		}
@@ -474,7 +485,8 @@ func coalesce(ops []Operation) []Operation {
 			return false
 		}
 		if a.Op == Add {
-			return a.whole() && b.whole() && !a.setsPrimary() && !b.setsPrimary()
+			// One operation makes one value primary at most.
+			return a.whole() && b.whole() && !b.setsPrimary()
 		}
 		_, first := filter.AnyOf(a.Path.Filter, "value")
 		_, second := filter.AnyOf(b.Path.Filter, "value")
