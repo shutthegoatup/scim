@@ -20,6 +20,7 @@ go test -race -shuffle=on ./...
 - For something a provider sends, add the request to `testdata/providers` with the URL of the page
   that documents it. If `scimtest.Run` can check it too, add it there, so that hosts test their
   stores with it.
+- Work must grow in proportion to the request: see `TestWorkGrowsWithTheRequest`.
 - A new leniency or difference from the RFCs goes in the README's lists.
 - The package depends on the standard library alone. A dependency has to earn its place.
 - Title the pull request as a [Conventional Commits](https://www.conventionalcommits.org/)

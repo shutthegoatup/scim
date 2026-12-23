@@ -34,6 +34,7 @@ jobs:
           go test -run '^$' -fuzz '^FuzzParse$' -fuzztime 20s ./filter
           go test -run '^$' -fuzz '^FuzzPatch$' -fuzztime 20s .
           go test -run '^$' -fuzz '^FuzzHandler$' -fuzztime 20s .
+          go test -run '^$' -fuzz '^FuzzPatcher$' -fuzztime 20s .
 
   lint:
     runs-on: ubuntu-latest

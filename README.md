@@ -17,6 +17,7 @@ side of that, as an `http.Handler` over storage of your own.
   apply to the current resource, inside your transaction.
 - Bulk requests with references, ETags, sorting, attribute selection and discovery.
 - `scimtest.Run`, which checks your storage through the handler.
+- `Patcher`, for groups with too many members to load for each change.
 - No dependencies beyond the standard library.
 
 Status: v0.x. The API may change between minor versions until v1.
@@ -44,7 +45,7 @@ mux.Handle("/scim/v2/", authenticate(http.StripPrefix("/scim/v2", h)))
 PUT and PATCH use, over `database/sql`:
 
 ```go
-func (s *Users) Update(ctx context.Context, id string, apply func(scim.Resource) (scim.Resource, error)) (scim.Resource, error) {
+func (s *Users) Update(ctx context.Context, id string, _ scim.Selection, apply func(scim.Resource) (scim.Resource, error)) (scim.Resource, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -58,11 +59,16 @@ func (s *Users) Update(ctx context.Context, id string, apply func(scim.Resource)
 	if err != nil {
 		return nil, err
 	}
+	if next.Equal(current) {
+		return current, nil // Providers often send what is there already.
+	}
 	var user scim.User
 	if err := next.Decode(&user); err != nil {
 		return nil, err
 	}
-	stored, err := save(ctx, tx, tenant(ctx), id, user) // scim.NotUnique("userName") if it is taken
+	// An empty user.Password means that the client did not set one: keep the old. What User
+	// has no field for, such as your own extension, is in next.
+	stored, err := save(ctx, tx, tenant(ctx), id, user, next) // scim.NotUnique("userName") if it is taken
 	if err != nil {
 		return nil, err
 	}
@@ -72,12 +78,21 @@ func (s *Users) Update(ctx context.Context, id string, apply func(scim.Resource)
 
 Runnable examples are in the
 [documentation](https://pkg.go.dev/github.com/shutthegoatup/scim#pkg-examples): a server, an
-extension, and a [filter to SQL](https://pkg.go.dev/github.com/shutthegoatup/scim/filter#pkg-examples).
+extension, a `Patcher`, and a [filter to SQL](https://pkg.go.dev/github.com/shutthegoatup/scim/filter#pkg-examples).
 
 ## What the host does
 
 - **Authentication.** The handler answers whoever reaches it. Put middleware before it, and say
-  what it expects in `Config.AuthenticationSchemes`.
+  what it expects in `Config.AuthenticationSchemes`. `scim.WriteError` refuses a request in SCIM's
+  form.
+- **Authorization by method and path**, if you do that, has two exceptions to know. A POST to
+  `/Users/.search` only reads. A POST to `/Bulk` does whatever its operations say, to any resource
+  type. Bulk requests are off unless you set `Config.MaxBulkOperations`.
+- **Its own address.** Without `Config.BaseURL` the handler takes the links in its answers from the
+  request, whose `Host` header is the client's to choose. Set it.
+- **Timeouts and panics.** Set `ReadTimeout`, `WriteTimeout` and `MaxHeaderBytes` on your
+  `http.Server`. A store that panics does what any `http.Handler` that panics does: `net/http` logs it
+  and closes the connection, so add middleware if you want a 500.
 - **Tenancy.** One handler serves any number of tenants: the middleware puts the tenant in the
   request's context, and the stores read it there. A store that forgets to leaks one tenant's
   users to another.
@@ -98,13 +113,17 @@ extension, and a [filter to SQL](https://pkg.go.dev/github.com/shutthegoatup/sci
 - **Large groups.** A store of groups may implement `scim.Patcher` too, to add and remove members
   with one statement each and not load the rest.
 - **Deactivation.** Most providers send `active: false` and not a DELETE. What that does to the
-  user's sessions and tokens is up to you.
+  user's sessions and tokens is up to you. Never take a nil `User.Active` for true in an update: it
+  could let someone back in.
 
 Then check it all, against a test database:
 
 ```go
-func TestSCIM(t *testing.T) { scimtest.Run(t, handler) }
+func TestSCIM(t *testing.T) { scimtest.Run(t, handler, scimtest.Options{}) }
 ```
+
+Tests of your own should go through the handler too. It makes the queries, selections and operations
+that your stores are given, for which there are no constructors.
 
 ## What is supported
 
@@ -115,7 +134,7 @@ func TestSCIM(t *testing.T) { scimtest.Run(t, handler) }
 | Lists | `startIndex` and `count`; `sortBy` and `sortOrder` if your stores sort |
 | Responses | `attributes` and `excludedAttributes`, on writes too |
 | Versions | `ETag`, `If-Match` and `If-None-Match` if your stores keep versions |
-| Limits | body size, page size, PATCH and bulk operations, filter length and depth |
+| Limits | body size, page size, PATCH and bulk operations, filter length and depth, names in `attributes`, and the work of one request |
 
 Not supported: `/Me`, searches across resource types at the root (both answer 501), and cursor
 pagination (RFC 9865).
@@ -128,10 +147,10 @@ These are accepted, as Microsoft, Okta and OneLogin send them:
   and query parameters in any letter case.
 - A single value in a list, or a list's one value without the list; a manager or member given as
   its bare id; `""` to clear a manager.
-- `Remove` of `members` with the members listed in `value`.
+- `Remove` of `members`, or of another list, with the values to remove listed in `value`.
 - `emails[type eq "work"].value` in a PATCH when there is no such email, which creates it.
 - Keys such as `name.givenName`, a URN and attribute, or a path with a filter, in a PATCH without a
-  `path`; the resource's own `id` repeated there.
+  `path`; the resource's own `id` repeated there. The first two in a POST or PUT as well.
 - A dot for the colon after a schema's URN; an extension's attribute without its URN in a path or
   filter.
 - Filters with unquoted values, or a sub-attribute after a value path:
@@ -148,17 +167,47 @@ On purpose:
 - A PATCH that *replaces* a sub-attribute of a value that does not exist creates the value, where
   RFC 7644 §3.5.2.3 wants `noTarget`: Entra depends on it. Filters on `value`, which name one certain
   value, and filters that are more than equality still get `noTarget`.
-- `remove` with a value list removes those values and not the whole attribute.
+- `remove` with a value list removes those values and not the whole attribute. Members are known by
+  their `value` alone. A value that is not in the list is no error, nor is any `remove` of what is not
+  there.
+- An element of a list that is null, empty, or has nothing the schema knows is refused, also in a
+  `remove`, where one could otherwise select more than was meant or leave a list empty.
+- An attribute given twice in one object, under names that differ in letter case or form, is refused.
+- `active`, and any boolean attribute of a resource itself, always keeps a value once it has one,
+  where RFC 7643 §2.5 lets a client unassign it. It cannot be null or removed, and a PUT without it
+  leaves it as it was. A user whose `active` is unassigned could be taken for an active one.
+- A member's or address's `value` identifies it: adding a member who is there under another `type`
+  changes nothing. What the server says of a value in readOnly sub-attributes, such as a manager's
+  `displayName`, stays with it in a PUT and goes when the value changes.
+- Each `$ref` of a member, group or manager is the handler's to make and is ignored in requests. It
+  is left out if the resource type cannot be told, as for a member without a `type` where both users
+  and groups are served.
 - `If-Match` compares weakly, as the RFC's examples need, though HTTP does not.
+  A malformed one matches nothing: 412.
 - PUT keeps an immutable attribute that the client left out.
-- Unknown attributes in a resource are ignored, unknown ones in a filter or path are errors.
+- Unknown attributes in a resource are ignored, and so are those in the value of a PATCH without a
+  `path`. Unknown ones in a filter or path are errors.
+- Unknown names in `attributes` and `excludedAttributes` are ignored; the two may be given together; an
+  empty `attributes` is as none. The `ETag` header is there whatever they say.
+- An empty `filter` is an error, as is more than one, and any `filter` on `/Schemas` or
+  `/ResourceTypes` is a 403.
 - `co`, `sw` and `ew` are for strings, and ordering is not for booleans, as the RFC says; other
   mismatches of an attribute's type and a filter's value are errors too.
-- A comparison with an attribute that has no value is false, but for `ne`.
+- A comparison with an attribute that has no value is false, but for `ne`, also when the attribute is
+  a list: `emails.type ne "work"` finds users without emails, and `emails[type ne "work"]` does not.
 - Attributes that are never returned cannot be used in filters, which would reveal them; nor can
-  `meta.location` and `meta.resourceType`, which stores do not have.
+  `meta.location`, `meta.resourceType` and `$ref`, which stores do not have.
+- `sortBy` is ignored if the stores do not sort. A `count` above the limit gives the limit, a negative
+  one 0. A date and time needs a zone. Text cannot have the character NUL, which databases refuse.
+- PATCH operations are counted by attribute: one without a `path` counts once for each in its value.
+- A request whose filters and operations multiply with the size of a large resource is refused with
+  `tooMany`. Changes of members, listed or one by one, do not. A bulk request can change a group of
+  100,000 members about twenty times.
+- In a bulk request, a POST needs a `bulkId`, `failOnErrors` below 1 is as none, and references that
+  form a circle get a 409. References are also resolved in PATCH paths.
+- Responses have `Cache-Control: no-store`. A path with `//` or `..` in it is a 404, not a redirect.
 - `canonicalValues` are suggestions: others are accepted.
-- `password` cannot be removed, only replaced.
+- `password`, and any writeOnly attribute, cannot be removed, only replaced.
 - In `/Schemas`, members have a `display` and must have a `value`, addresses have a `primary`, and ids
   are `caseExact`. The errata to the RFCs are applied.
 
