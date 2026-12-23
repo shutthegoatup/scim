@@ -209,13 +209,14 @@ func compare(a, b any) int {
 			return cmp.Compare(a, b)
 		}
 	case bool:
-		if b, ok := b.(bool); ok && a != b {
-			if a {
+		if b, ok := b.(bool); ok {
+			switch {
+			case a == b:
+				return 0
+			case a:
 				return 1
 			}
-			return -1
 		}
-		return 0
 	}
 	return -1
 }
