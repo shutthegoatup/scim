@@ -1,0 +1,715 @@
+[
+  {
+    "name": "create user",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#create-user",
+    "method": "POST",
+    "path": "/Users",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:User",
+        "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+      ],
+      "externalId": "0a21f0f2-8d2a-4f8e-bf98-7363c4aed4ef",
+      "userName": "Test_User_00aa00aa-bb11-cc22-dd33-44ee44ee44ee",
+      "active": true,
+      "emails": [
+        {
+          "primary": true,
+          "type": "work",
+          "value": "Test_User_11bb11bb-cc22-dd33-ee44-55ff55ff55ff@testuser.com"
+        }
+      ],
+      "meta": {
+        "resourceType": "User"
+      },
+      "name": {
+        "formatted": "givenName familyName",
+        "familyName": "familyName",
+        "givenName": "givenName"
+      },
+      "roles": []
+    },
+    "status": 201,
+    "want": {
+      "externalId": "0a21f0f2-8d2a-4f8e-bf98-7363c4aed4ef",
+      "active": true,
+      "meta": {
+        "resourceType": "User"
+      },
+      "roles": null
+    },
+    "save": "user"
+  },
+  {
+    "name": "create user with nulls",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups",
+    "method": "POST",
+    "path": "/Users",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:User",
+        "urn:ietf:params:scim:schemas:extension:enterprise:2.0User"
+      ],
+      "externalId": "jyoung",
+      "userName": "jyoung@testuser.com",
+      "active": true,
+      "addresses": null,
+      "displayName": "Joy Young",
+      "emails": [
+        {
+          "type": "work",
+          "value": "jyoung@Contoso.com",
+          "primary": true
+        }
+      ],
+      "meta": {
+        "resourceType": "User"
+      },
+      "name": {
+        "familyName": "Young",
+        "givenName": "Joy"
+      },
+      "phoneNumbers": null,
+      "preferredLanguage": null,
+      "title": null,
+      "department": null,
+      "manager": null
+    },
+    "status": 201,
+    "want": {
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:User"
+      ],
+      "displayName": "Joy Young",
+      "addresses": null,
+      "phoneNumbers": null,
+      "title": null
+    },
+    "save": "manager"
+  },
+  {
+    "name": "get user",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#get-user",
+    "method": "GET",
+    "path": "/Users/{{user}}",
+    "status": 200,
+    "want": {
+      "id": "{{user}}"
+    }
+  },
+  {
+    "name": "get user that does not exist",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#get-user",
+    "method": "GET",
+    "path": "/Users/5171a35d82074e068ce2",
+    "status": 404,
+    "want": {
+      "schemas": [
+        "urn:ietf:params:scim:api:messages:2.0:Error"
+      ],
+      "status": "404"
+    }
+  },
+  {
+    "name": "get user by query",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#get-user-by-query",
+    "method": "GET",
+    "path": "/Users?filter=userName eq \"Test_User_00aa00aa-bb11-cc22-dd33-44ee44ee44ee\"",
+    "status": 200,
+    "want": {
+      "totalResults": 1,
+      "Resources": [
+        {
+          "id": "{{user}}"
+        }
+      ],
+      "startIndex": 1
+    }
+  },
+  {
+    "name": "get user by query, zero results",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#get-user-by-query---zero-results",
+    "method": "GET",
+    "path": "/Users?filter=userName eq \"non-existent user\"",
+    "status": 200,
+    "want": {
+      "totalResults": 0,
+      "Resources": [],
+      "startIndex": 1
+    }
+  },
+  {
+    "name": "get user by a value without quotes",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups",
+    "method": "GET",
+    "path": "/Users?filter=externalId eq jyoung",
+    "status": 200,
+    "want": {
+      "totalResults": 1,
+      "Resources": [
+        {
+          "id": "{{manager}}"
+        }
+      ]
+    }
+  },
+  {
+    "name": "update multi-valued properties",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#update-user-multi-valued-properties",
+    "method": "PATCH",
+    "path": "/Users/{{user}}",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+      ],
+      "Operations": [
+        {
+          "op": "Replace",
+          "path": "emails[type eq \"work\"].value",
+          "value": "updatedEmail@microsoft.com"
+        },
+        {
+          "op": "Replace",
+          "path": "name.familyName",
+          "value": "updatedFamilyName"
+        }
+      ]
+    },
+    "status": 200,
+    "want": {
+      "emails": [
+        {
+          "value": "updatedEmail@microsoft.com",
+          "type": "work",
+          "primary": true
+        }
+      ],
+      "name": {
+        "givenName": "givenName",
+        "familyName": "updatedFamilyName"
+      }
+    }
+  },
+  {
+    "name": "update single-valued properties",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#update-user-single-valued-properties",
+    "method": "PATCH",
+    "path": "/Users/{{user}}",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+      ],
+      "Operations": [
+        {
+          "op": "Replace",
+          "path": "userName",
+          "value": "5b50642d-79fc-4410-9e90-4c077cdd1a59@testuser.com"
+        }
+      ]
+    },
+    "status": 200,
+    "want": {
+      "userName": "5b50642d-79fc-4410-9e90-4c077cdd1a59@testuser.com"
+    }
+  },
+  {
+    "name": "add manager without a URN",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups",
+    "method": "PATCH",
+    "path": "/Users/{{user}}",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+      ],
+      "Operations": [
+        {
+          "op": "Add",
+          "path": "manager",
+          "value": [
+            {
+              "$ref": "http://.../scim/Users/00aa00aa-bb11-cc22-dd33-44ee44ee44ee",
+              "value": "{{manager}}"
+            }
+          ]
+        }
+      ]
+    },
+    "status": 200,
+    "want": {
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:User",
+        "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+      ],
+      "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+        "manager": {
+          "value": "{{manager}}"
+        }
+      }
+    }
+  },
+  {
+    "name": "disable user",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#disable-user",
+    "method": "PATCH",
+    "path": "/Users/{{user}}",
+    "body": {
+      "Operations": [
+        {
+          "op": "Replace",
+          "path": "active",
+          "value": false
+        }
+      ],
+      "schemas": [
+        "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+      ]
+    },
+    "status": 200,
+    "want": {
+      "active": false
+    }
+  },
+  {
+    "name": "disable user, without the feature flag",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/application-provisioning-config-problem-scim-compatibility",
+    "method": "PATCH",
+    "path": "/Users/{{manager}}",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+      ],
+      "Operations": [
+        {
+          "op": "Replace",
+          "path": "active",
+          "value": "False"
+        }
+      ]
+    },
+    "status": 200,
+    "want": {
+      "active": false
+    }
+  },
+  {
+    "name": "disable user, with the feature flag",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/application-provisioning-config-problem-scim-compatibility",
+    "method": "PATCH",
+    "path": "/Users/{{manager}}",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+      ],
+      "Operations": [
+        {
+          "op": "replace",
+          "path": "active",
+          "value": false
+        }
+      ]
+    },
+    "status": 200,
+    "want": {
+      "active": false
+    }
+  },
+  {
+    "name": "add an attribute, without the feature flag",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/application-provisioning-config-problem-scim-compatibility",
+    "method": "PATCH",
+    "path": "/Users/{{user}}",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+      ],
+      "Operations": [
+        {
+          "op": "Add",
+          "path": "nickName",
+          "value": "Babs"
+        }
+      ]
+    },
+    "status": 200,
+    "want": {
+      "nickName": "Babs"
+    }
+  },
+  {
+    "name": "add an attribute, with the feature flag",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/application-provisioning-config-problem-scim-compatibility",
+    "method": "PATCH",
+    "path": "/Users/{{user}}",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+      ],
+      "Operations": [
+        {
+          "op": "add",
+          "path": "nickName",
+          "value": "Babs"
+        }
+      ]
+    },
+    "status": 200,
+    "want": {
+      "nickName": "Babs"
+    }
+  },
+  {
+    "name": "replace attributes, without the feature flag",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/application-provisioning-config-problem-scim-compatibility",
+    "method": "PATCH",
+    "path": "/Users/{{user}}",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+      ],
+      "Operations": [
+        {
+          "op": "Replace",
+          "path": "displayName",
+          "value": "Pvlo"
+        },
+        {
+          "op": "Replace",
+          "path": "emails[type eq \"work\"].value",
+          "value": "TestBcwqnm@test.microsoft.com"
+        },
+        {
+          "op": "Replace",
+          "path": "name.givenName",
+          "value": "Gtfd"
+        },
+        {
+          "op": "Replace",
+          "path": "name.familyName",
+          "value": "Pkqf"
+        },
+        {
+          "op": "Replace",
+          "path": "externalId",
+          "value": "Eqpj"
+        },
+        {
+          "op": "Replace",
+          "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:employeeNumber",
+          "value": "Eqpj"
+        }
+      ]
+    },
+    "status": 200,
+    "want": {
+      "displayName": "Pvlo",
+      "name": {
+        "givenName": "Gtfd",
+        "familyName": "Pkqf"
+      },
+      "externalId": "Eqpj",
+      "emails": [
+        {
+          "value": "TestBcwqnm@test.microsoft.com"
+        }
+      ],
+      "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+        "employeeNumber": "Eqpj",
+        "manager": {
+          "value": "{{manager}}"
+        }
+      }
+    }
+  },
+  {
+    "name": "replace attributes, with the feature flag",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/application-provisioning-config-problem-scim-compatibility",
+    "method": "PATCH",
+    "path": "/Users/{{user}}",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+      ],
+      "Operations": [
+        {
+          "op": "replace",
+          "path": "emails[type eq \"work\"].value",
+          "value": "TestMhvaes@test.microsoft.com"
+        },
+        {
+          "op": "replace",
+          "value": {
+            "displayName": "Bjfe",
+            "name.givenName": "Kkom",
+            "name.familyName": "Unua",
+            "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:employeeNumber": "Aklq"
+          }
+        }
+      ]
+    },
+    "status": 200,
+    "want": {
+      "displayName": "Bjfe",
+      "name": {
+        "givenName": "Kkom",
+        "familyName": "Unua"
+      },
+      "emails": [
+        {
+          "value": "TestMhvaes@test.microsoft.com"
+        }
+      ],
+      "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+        "employeeNumber": "Aklq"
+      }
+    }
+  },
+  {
+    "name": "create group",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#create-group",
+    "method": "POST",
+    "path": "/Groups",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:Group",
+        "http://schemas.microsoft.com/2006/11/ResourceManagement/ADSCIM/2.0/Group"
+      ],
+      "externalId": "8aa1a0c0-c4c3-4bc0-b4a5-2ef676900159",
+      "displayName": "displayName",
+      "meta": {
+        "resourceType": "Group"
+      }
+    },
+    "status": 201,
+    "want": {
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:Group"
+      ],
+      "externalId": "8aa1a0c0-c4c3-4bc0-b4a5-2ef676900159",
+      "meta": {
+        "resourceType": "Group"
+      }
+    },
+    "save": "group"
+  },
+  {
+    "name": "add members",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#update-group-add-members",
+    "method": "PATCH",
+    "path": "/Groups/{{group}}",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+      ],
+      "Operations": [
+        {
+          "op": "Add",
+          "path": "members",
+          "value": [
+            {
+              "$ref": null,
+              "value": "{{user}}"
+            }
+          ]
+        }
+      ]
+    },
+    "status": 200,
+    "want": {
+      "members": [
+        {
+          "value": "{{user}}"
+        }
+      ]
+    }
+  },
+  {
+    "name": "get group",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#get-group",
+    "method": "GET",
+    "path": "/Groups/{{group}}?excludedAttributes=members",
+    "status": 200,
+    "want": {
+      "id": "{{group}}",
+      "members": null
+    }
+  },
+  {
+    "name": "get group by displayName",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#get-group-by-displayname",
+    "method": "GET",
+    "path": "/Groups?excludedAttributes=members&filter=displayName eq \"displayName\"",
+    "status": 200,
+    "want": {
+      "totalResults": 1,
+      "Resources": [
+        {
+          "id": "{{group}}",
+          "members": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "update group",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#update-group-non-member-attributes",
+    "method": "PATCH",
+    "path": "/Groups/{{group}}",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+      ],
+      "Operations": [
+        {
+          "op": "Replace",
+          "path": "displayName",
+          "value": "1879db59-3bdf-4490-ad68-ab880a269474updatedDisplayName"
+        }
+      ]
+    },
+    "status": 200,
+    "want": {
+      "displayName": "1879db59-3bdf-4490-ad68-ab880a269474updatedDisplayName",
+      "members": [
+        {
+          "value": "{{user}}"
+        }
+      ]
+    }
+  },
+  {
+    "name": "remove members",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#update-group-remove-members",
+    "method": "PATCH",
+    "path": "/Groups/{{group}}",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+      ],
+      "Operations": [
+        {
+          "op": "Remove",
+          "path": "members",
+          "value": [
+            {
+              "$ref": null,
+              "value": "{{user}}"
+            }
+          ]
+        }
+      ]
+    },
+    "status": 200,
+    "want": {
+      "members": null
+    }
+  },
+  {
+    "name": "add members again",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#update-group-add-members",
+    "method": "PATCH",
+    "path": "/Groups/{{group}}",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+      ],
+      "Operations": [
+        {
+          "op": "Add",
+          "path": "members",
+          "value": [
+            {
+              "$ref": null,
+              "value": "{{user}}"
+            }
+          ]
+        }
+      ]
+    },
+    "status": 200,
+    "want": {
+      "members": [
+        {
+          "value": "{{user}}"
+        }
+      ]
+    }
+  },
+  {
+    "name": "remove a member that is not there, without the feature flag",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/application-provisioning-config-problem-scim-compatibility",
+    "method": "PATCH",
+    "path": "/Groups/{{group}}",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+      ],
+      "Operations": [
+        {
+          "op": "Remove",
+          "path": "members",
+          "value": [
+            {
+              "value": "u1091"
+            }
+          ]
+        }
+      ]
+    },
+    "status": 200,
+    "want": {
+      "members": [
+        {
+          "value": "{{user}}"
+        }
+      ]
+    }
+  },
+  {
+    "name": "remove a member, with the feature flag",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/application-provisioning-config-problem-scim-compatibility",
+    "method": "PATCH",
+    "path": "/Groups/{{group}}",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+      ],
+      "Operations": [
+        {
+          "op": "remove",
+          "path": "members[value eq \"{{user}}\"]"
+        }
+      ]
+    },
+    "status": 200,
+    "want": {
+      "members": null
+    }
+  },
+  {
+    "name": "delete group",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#delete-group",
+    "method": "DELETE",
+    "path": "/Groups/{{group}}",
+    "status": 204
+  },
+  {
+    "name": "discover schemas",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#discover-schema",
+    "method": "GET",
+    "path": "/Schemas",
+    "status": 200,
+    "want": {
+      "totalResults": 3,
+      "schemas": [
+        "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+      ]
+    }
+  },
+  {
+    "name": "delete user",
+    "source": "https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups#delete-user",
+    "method": "DELETE",
+    "path": "/Users/{{user}}",
+    "status": 204
+  }
+]
