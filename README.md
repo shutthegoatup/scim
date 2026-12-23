@@ -180,8 +180,8 @@ On purpose:
   nothing. An email address, phone number and the like is identified by its `value` and `type`: the
   same address can be there for work and for home, and one without a `type` is the same as one with.
 - What the server says of a value in readOnly sub-attributes, such as a manager's `displayName`, stays
-  with it in a PUT and goes when the `value` changes. In a list they are found by `value` alone: two
-  with the same `value` both get those of the first, and values without one lose theirs.
+  with it in a PUT and goes when the `value` changes. In a list they stay with
+  the same `value` and `type`, or the same member: one given another `type` loses them.
 - Each `$ref` of a member, group or manager is the handler's to make and is ignored in requests. It
   is left out if the resource type cannot be told, as for a member without a `type` where both users
   and groups are served.

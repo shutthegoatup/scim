@@ -296,9 +296,10 @@ func TestReadOnlyDetails(t *testing.T) {
 		return strings.Join(append(out, fmt.Sprint(m["displayName"])), " ")
 	}
 	for _, tc := range []struct{ method, body, want string }{
-		{"PUT", `{"userName": "x", ` + manager + `, "emails": [{"value": "b"}, {"value": "a@example.com", "verified": false}]}`, "b=<nil> a@example.com=true Boss"},
+		{"PUT", `{"userName": "x", ` + manager + `, "emails": [{"value": "b"}, {"value": "a@example.com", "type": "Work", "verified": false}]}`, "b=<nil> a@example.com=true Boss"},
+		{"PUT", `{"userName": "x", ` + manager + `, "emails": [{"value": "a@example.com", "type": "home"}, ` + email + `]}`, "a@example.com=<nil> A@example.com=true Boss"},
 		{"PUT", `{"userName": "x", "` + enterprise + `": {"manager": "2"}, "emails": [` + email + `]}`, "A@example.com=true <nil>"},
-		{"PATCH", patchOps(`{"op": "replace", "path": "emails", "value": [{"value": "a@example.com"}, "b"]}`), "a@example.com=true b=<nil> Boss"},
+		{"PATCH", patchOps(`{"op": "replace", "path": "emails", "value": [{"value": "a@example.com", "type": "work"}, "b"]}`), "a@example.com=true b=<nil> Boss"},
 		{"PATCH", patchOps(`{"op": "replace", "path": "emails[type eq \"work\"].value", "value": "b"}`), "b=<nil> Boss"},
 		{"PATCH", patchOps(`{"op": "replace", "path": "emails[type eq \"work\"]", "value": {"value": "b"}}`), "b=<nil> Boss"},
 		{"PATCH", patchOps(`{"op": "replace", "path": "emails[type eq \"work\"].display", "value": "b"}`), "A@example.com=true Boss"},

@@ -427,26 +427,22 @@ func keep(old, next map[string]any, prefix string, attrs []Attribute) error {
 }
 
 // keepReadOnly returns the values of next, which take the place of old, with the ReadOnly
-// sub-attributes that those with the same "value" had.
+// sub-attributes that the same values had. A value given another type is not the same.
 func (a *Attribute) keepReadOnly(old, next []any) []any {
 	readOnly := slices.DeleteFunc(slices.Clone(a.SubAttributes), func(s Attribute) bool { return s.Mutability != ReadOnly })
-	value := a.sub("value")
-	if len(readOnly) == 0 || value == nil {
+	if len(readOnly) == 0 {
 		return next
 	}
-	had := make(map[string]map[string]any, len(old))
+	had := make(map[identity]map[string]any, len(old))
 	for _, v := range old {
-		m, _ := v.(map[string]any)
-		if s, _ := m["value"].(string); s != "" && had[value.fold(s)] == nil {
-			had[value.fold(s)] = m
+		if m, ok := v.(map[string]any); ok {
+			had[a.identity(m)] = m
 		}
 	}
 	out := slices.Clone(next)
 	for i, v := range out {
-		m, _ := v.(map[string]any)
-		s, _ := m["value"].(string)
-		if was := had[value.fold(s)]; was != nil {
-			m = maps.Clone(m)
+		if was := had[a.identity(v)]; was != nil {
+			m := maps.Clone(v.(map[string]any))
 			for _, sub := range readOnly {
 				if v, ok := was[sub.Name]; ok {
 					m[sub.Name] = v
