@@ -1,0 +1,343 @@
+[
+  {
+    "name": "test connection",
+    "source": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
+    "method": "GET",
+    "path": "/Users?startIndex=1&count=2",
+    "status": 200,
+    "want": {
+      "totalResults": 0,
+      "startIndex": 1,
+      "itemsPerPage": 0,
+      "Resources": []
+    }
+  },
+  {
+    "name": "user exists",
+    "source": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
+    "method": "GET",
+    "path": "/Users?filter=userName eq \"test.user@okta.local\"&startIndex=1&count=100",
+    "status": 200,
+    "want": {
+      "totalResults": 0,
+      "Resources": []
+    }
+  },
+  {
+    "name": "create user",
+    "source": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
+    "method": "POST",
+    "path": "/Users",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:User"
+      ],
+      "userName": "test.user@okta.local",
+      "name": {
+        "givenName": "Test",
+        "familyName": "User"
+      },
+      "emails": [
+        {
+          "primary": true,
+          "value": "test.user@okta.local",
+          "type": "work"
+        }
+      ],
+      "displayName": "Test User",
+      "locale": "en-US",
+      "externalId": "00ujl29u0le5T6Aj10h7",
+      "groups": [],
+      "password": "1mz050nq",
+      "active": true
+    },
+    "status": 201,
+    "want": {
+      "externalId": "00ujl29u0le5T6Aj10h7",
+      "password": null,
+      "active": true
+    },
+    "save": "user"
+  },
+  {
+    "name": "retrieve users",
+    "source": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
+    "method": "GET",
+    "path": "/Users?startIndex=1&count=100",
+    "status": 200,
+    "want": {
+      "totalResults": 1,
+      "itemsPerPage": 1
+    }
+  },
+  {
+    "name": "retrieve user",
+    "source": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
+    "method": "GET",
+    "path": "/Users/{{user}}",
+    "status": 200,
+    "want": {
+      "userName": "test.user@okta.local",
+      "password": null
+    }
+  },
+  {
+    "name": "update user",
+    "source": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
+    "method": "PUT",
+    "path": "/Users/{{user}}",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:User"
+      ],
+      "id": "{{user}}",
+      "userName": "test.user@okta.local",
+      "name": {
+        "givenName": "Another",
+        "middleName": "Excited",
+        "familyName": "User"
+      },
+      "emails": [
+        {
+          "primary": true,
+          "value": "test.user@okta.local",
+          "type": "work",
+          "display": "test.user@okta.local"
+        }
+      ],
+      "active": true,
+      "groups": [],
+      "meta": {
+        "resourceType": "User"
+      }
+    },
+    "status": 200,
+    "want": {
+      "name": {
+        "givenName": "Another",
+        "middleName": "Excited",
+        "familyName": "User"
+      },
+      "emails": [
+        {
+          "primary": true,
+          "value": "test.user@okta.local",
+          "type": "work",
+          "display": "test.user@okta.local"
+        }
+      ],
+      "displayName": null
+    }
+  },
+  {
+    "name": "deactivate user",
+    "source": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
+    "method": "PATCH",
+    "path": "/Users/{{user}}",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+      ],
+      "Operations": [
+        {
+          "op": "replace",
+          "value": {
+            "active": false
+          }
+        }
+      ]
+    },
+    "status": 200,
+    "want": {
+      "active": false
+    }
+  },
+  {
+    "name": "create group",
+    "source": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
+    "method": "POST",
+    "path": "/Groups",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:Group"
+      ],
+      "displayName": "Test SCIMv2",
+      "members": []
+    },
+    "status": 201,
+    "want": {
+      "displayName": "Test SCIMv2"
+    },
+    "save": "group"
+  },
+  {
+    "name": "retrieve groups",
+    "source": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
+    "method": "GET",
+    "path": "/Groups?startIndex=1&count=100",
+    "status": 200,
+    "want": {
+      "totalResults": 1
+    }
+  },
+  {
+    "name": "find group",
+    "source": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
+    "method": "GET",
+    "path": "/Groups?filter=displayName%20eq%20%22Test%20SCIMv2%22&startIndex=1&count=100",
+    "status": 200,
+    "want": {
+      "totalResults": 1,
+      "Resources": [
+        {
+          "id": "{{group}}"
+        }
+      ]
+    }
+  },
+  {
+    "name": "rename group",
+    "source": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
+    "method": "PATCH",
+    "path": "/Groups/{{group}}",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+      ],
+      "Operations": [
+        {
+          "op": "replace",
+          "value": {
+            "id": "{{group}}",
+            "displayName": "Test SCIMv2"
+          }
+        }
+      ]
+    },
+    "status": 200,
+    "want": {
+      "displayName": "Test SCIMv2"
+    }
+  },
+  {
+    "name": "replace group",
+    "source": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
+    "method": "PUT",
+    "path": "/Groups/{{group}}",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:schemas:core:2.0:Group"
+      ],
+      "id": "{{group}}",
+      "displayName": "Tour Guides",
+      "members": [
+        {
+          "value": "some-member-1",
+          "display": "Babs Jensen"
+        },
+        {
+          "value": "some-member-2",
+          "display": "Mandy Pepperidge"
+        }
+      ]
+    },
+    "status": 200,
+    "want": {
+      "displayName": "Tour Guides",
+      "members": [
+        {
+          "value": "some-member-1",
+          "display": "Babs Jensen"
+        },
+        {
+          "value": "some-member-2",
+          "display": "Mandy Pepperidge"
+        }
+      ]
+    }
+  },
+  {
+    "name": "remove and add members",
+    "source": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
+    "method": "PATCH",
+    "path": "/Groups/{{group}}",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+      ],
+      "Operations": [
+        {
+          "op": "remove",
+          "path": "members[value eq \"some-member-1\"]"
+        },
+        {
+          "op": "add",
+          "path": "members",
+          "value": [
+            {
+              "value": "{{user}}",
+              "display": "test.user@okta.local"
+            }
+          ]
+        }
+      ]
+    },
+    "status": 200,
+    "want": {
+      "members": [
+        {
+          "value": "some-member-2"
+        },
+        {
+          "value": "{{user}}",
+          "display": "test.user@okta.local"
+        }
+      ]
+    }
+  },
+  {
+    "name": "replace members",
+    "source": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
+    "method": "PATCH",
+    "path": "/Groups/{{group}}",
+    "body": {
+      "schemas": [
+        "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+      ],
+      "Operations": [
+        {
+          "op": "replace",
+          "path": "members",
+          "value": [
+            {
+              "value": "{{user}}",
+              "display": "test.user@okta.local"
+            },
+            {
+              "value": "89bb1940-b905-4575-9e7f-6f887cfb368e",
+              "display": "test.user@okta.local"
+            }
+          ]
+        }
+      ]
+    },
+    "status": 200,
+    "want": {
+      "members": [
+        {
+          "value": "{{user}}"
+        },
+        {
+          "value": "89bb1940-b905-4575-9e7f-6f887cfb368e"
+        }
+      ]
+    }
+  },
+  {
+    "name": "delete group",
+    "source": "https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/",
+    "method": "DELETE",
+    "path": "/Groups/{{group}}",
+    "status": 204
+  }
+]

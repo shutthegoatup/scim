@@ -57,6 +57,15 @@ func (t target) readOnly() bool {
 	return t.attr.Mutability == ReadOnly || t.sub != nil && t.sub.Mutability == ReadOnly
 }
 
+// searchable reports whether a store can filter and sort by the target. It does not have
+// the parts of meta that the handler adds.
+func (t target) searchable() bool {
+	if t.attr.hidden() || t.sub != nil && t.sub.hidden() {
+		return false
+	}
+	return t.sub == nil || t.urn != "" || t.attr.Name != "meta" || t.sub.Name != "resourceType" && t.sub.Name != "location"
+}
+
 // schema returns the target for a schema's URN.
 func (t *ResourceType) schema(urn string) (target, bool) {
 	if strings.EqualFold(urn, t.Schema.ID) {
@@ -80,7 +89,18 @@ func (t *ResourceType) resolve(a filter.Attr) (target, bool) {
 		return s.lookup(a.Sub, "")
 	}
 	if a.Schema == "" {
-		return target{all: t.Schema.Attributes}.lookup(a.Name, a.Sub)
+		if found, ok := (target{all: t.Schema.Attributes}).lookup(a.Name, a.Sub); ok {
+			return found, true
+		}
+		// The RFC wants the URN before an extension's attribute, but Microsoft's guide has a
+		// PATCH of the path "manager".
+		for i := range t.Extensions {
+			s := &t.Extensions[i].Schema
+			if attr := find(s.Attributes, a.Name); attr != nil {
+				return target{urn: s.ID, all: s.Attributes}.lookup(a.Name, a.Sub)
+			}
+		}
+		return target{}, false
 	}
 	if s, ok := t.schema(a.Schema); ok {
 		return s.lookup(a.Name, a.Sub)
@@ -144,7 +164,7 @@ func checkFilter(
 		if !ok || t.attr == nil {
 			return t, badRequest(TypeInvalidFilter, "The filter has an unknown attribute: %s", a)
 		}
-		if t.attr.hidden() || t.sub != nil && t.sub.hidden() {
+		if !t.searchable() {
 			return t, badRequest(TypeInvalidFilter, "The attribute %s cannot be used in a filter", a)
 		}
 		return t, nil

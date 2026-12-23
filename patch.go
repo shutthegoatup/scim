@@ -452,6 +452,10 @@ func (o Operation) apply(values map[string]any) error {
 			return err
 		}
 	}
+	// Removal without a filter was refused already, unless it is of the whole extension.
+	if o.Path.Filter != nil && attr.Required && filled(old) && !filled(next) {
+		return badRequest(TypeMutability, "The attribute %s is required", o.Path.Attr)
+	}
 	if !filled(next) && next != "" {
 		delete(values, attr.Name)
 	} else {

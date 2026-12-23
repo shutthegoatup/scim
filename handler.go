@@ -597,7 +597,7 @@ func (t *ResourceType) sortBy(name string) (filter.Attr, error) {
 		found.sub = found.attr.sub("value")
 		ok = found.sub != nil
 	}
-	if !ok || found.attr == nil || p.Filter != nil || found.attr.hidden() || found.sub != nil && found.sub.hidden() {
+	if !ok || found.attr == nil || p.Filter != nil || !found.searchable() {
 		return filter.Attr{}, badRequest(TypeInvalidPath, "Resources cannot be sorted by %s", name)
 	}
 	return found.name(), nil
