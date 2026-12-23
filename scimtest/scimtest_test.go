@@ -27,7 +27,7 @@ func handler(t *testing.T, cfg scim.Config) http.Handler {
 
 func TestRun(t *testing.T) {
 	t.Run("everything", func(t *testing.T) {
-		scimtest.Run(t, handler(t, scim.Config{Sort: true, ETag: true, ResourceTypes: []scim.ResourceType{
+		scimtest.Run(t, handler(t, scim.Config{Sort: true, ETag: true, MaxBulkOperations: 100, ResourceTypes: []scim.ResourceType{
 			scim.Users(&scimtest.Store{Unique: "userName"}),
 			scim.Groups(&scimtest.Store{}),
 		}}))
@@ -38,7 +38,7 @@ func TestRun(t *testing.T) {
 		users.Schema.Attributes = slices.DeleteFunc(users.Schema.Attributes, func(a scim.Attribute) bool {
 			return a.Name != "userName" && a.Name != "active"
 		})
-		scimtest.Run(t, handler(t, scim.Config{MaxBulkOperations: -1, ResourceTypes: []scim.ResourceType{users}}))
+		scimtest.Run(t, handler(t, scim.Config{ResourceTypes: []scim.ResourceType{users}}))
 	})
 }
 
@@ -48,8 +48,8 @@ type broken struct {
 	mistake string
 }
 
-func (b broken) Create(ctx context.Context, r scim.Resource) (scim.Resource, error) {
-	r, err := b.Store.Create(ctx, r)
+func (b broken) Create(ctx context.Context, r scim.Resource, sel scim.Selection) (scim.Resource, error) {
+	r, err := b.Store.Create(ctx, r, sel)
 	if b.mistake == "duplicate as a plain error" && err != nil {
 		return nil, errors.New("duplicate key")
 	}
@@ -80,7 +80,7 @@ func (b broken) List(ctx context.Context, q scim.Query) (scim.Page, error) {
 	return page, err
 }
 
-func (b broken) Update(ctx context.Context, id string, apply func(scim.Resource) (scim.Resource, error)) (scim.Resource, error) {
+func (b broken) Update(ctx context.Context, id string, sel scim.Selection, apply func(scim.Resource) (scim.Resource, error)) (scim.Resource, error) {
 	switch b.mistake {
 	case "loads outside the transaction":
 		current, err := b.Get(ctx, id, scim.Selection{})
@@ -93,9 +93,9 @@ func (b broken) Update(ctx context.Context, id string, apply func(scim.Resource)
 		}
 		// Others get to save in between.
 		time.Sleep(20 * time.Millisecond)
-		return b.Store.Update(ctx, id, func(scim.Resource) (scim.Resource, error) { return next, nil })
+		return b.Store.Update(ctx, id, sel, func(scim.Resource) (scim.Resource, error) { return next, nil })
 	case "merges":
-		return b.Store.Update(ctx, id, func(current scim.Resource) (scim.Resource, error) {
+		return b.Store.Update(ctx, id, sel, func(current scim.Resource) (scim.Resource, error) {
 			next, err := apply(current)
 			for k, v := range current {
 				if _, ok := next[k]; !ok && err == nil {
@@ -105,7 +105,7 @@ func (b broken) Update(ctx context.Context, id string, apply func(scim.Resource)
 			return next, err
 		})
 	}
-	return b.Store.Update(ctx, id, apply)
+	return b.Store.Update(ctx, id, sel, apply)
 }
 
 func (b broken) Delete(ctx context.Context, id string, match scim.IfMatch) error {
@@ -130,7 +130,7 @@ func TestBroken(t *testing.T) {
 	if mistake == "allows duplicates" {
 		unique = ""
 	}
-	scimtest.Run(t, handler(t, scim.Config{Sort: true, ETag: true, ResourceTypes: []scim.ResourceType{
+	scimtest.Run(t, handler(t, scim.Config{Sort: true, ETag: true, MaxBulkOperations: 100, ResourceTypes: []scim.ResourceType{
 		scim.Users(broken{&scimtest.Store{Unique: unique}, mistake}),
 		scim.Groups(broken{&scimtest.Store{}, mistake}),
 	}}))

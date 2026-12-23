@@ -1,403 +1,27 @@
 package scim
 
 import (
+	"context"
 	"maps"
 	"reflect"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/shutthegoatup/scim/filter"
 )
 
-// Operation is one change of a PATCH request, checked against the schemas and put in one of
-// few forms, whatever form the client sent:
-//
-//   - Path is always set, with the schemas' letter case and a URN only if the attribute is an
-//     extension's. A value without a path has become an operation for each attribute in it,
-//     and a complex attribute that is not multi-valued one for each sub-attribute, so that
-//     name arrives as name.givenName and name.familyName, and manager as manager.value.
-//   - Value has the attribute's type, as [Resource] documents. For a multi-valued attribute
-//     as a whole it is a []any without duplicates.
-//   - A null value has become a Remove. Members removed by listing them in the value have
-//     become a filter: remove members[value eq "a" or value eq "b"], for which
-//     filter.AnyOf gives the ids.
-//   - Path.Filter is in the form that [Query] documents, for one value of the attribute.
-//
-// ReadOnly attributes and the removal of required ones have been refused. What depends on
-// the current resource is left to a [Patcher]: that an Immutable attribute is not changed,
-// that at most one value is primary, and that a value to add may be there already.
-type Operation struct {
-	Op    Op
-	Path  filter.Path
-	Value any
-
-	target target
-}
-
-// Op is what a PATCH operation does.
-type Op string
-
-// The kinds of PATCH operation.
-const (
-	// Add sets an attribute, or adds to the values of a multi-valued one.
-	Add Op = "add"
-	// Remove takes away an attribute's value, or those of its values that Path selects. That
-	// there is nothing to remove is not an error.
-	Remove Op = "remove"
-	// Replace sets an attribute, with all of its values.
-	Replace Op = "replace"
-)
-
-// member returns a member of a message, whose name is matched without regard to case.
-func member(m map[string]any, name string) (value any, ok bool) {
-	if v, ok := m[name]; ok {
-		return v, true
-	}
-	for _, k := range sortedKeys(m) {
-		if strings.EqualFold(k, name) {
-			return m[k], true
-		}
-	}
-	return nil, false
-}
-
-// operations reads the body of a PATCH request.
-func (t *ResourceType) operations(body any, limit int) ([]Operation, error) {
-	m, err := object(body, "The request")
-	if err != nil {
-		return nil, err
-	}
-	v, _ := member(m, "Operations")
-	list, ok := v.([]any)
-	if !ok || len(list) == 0 {
-		return nil, badRequest(TypeInvalidSyntax, "A PATCH request needs a list of Operations")
-	}
-	if len(list) > limit {
-		return nil, badRequest(TypeInvalidValue, "A PATCH request can have at most %d operations", limit)
-	}
-	var ops []Operation
-	for _, v := range list {
-		m, err := object(v, "An operation")
-		if err != nil {
-			return nil, err
-		}
-		if ops, err = t.appendOperation(ops, m); err != nil {
-			return nil, err
-		}
-	}
-	return ops, nil
-}
-
-func (t *ResourceType) appendOperation(ops []Operation, m map[string]any) ([]Operation, error) {
-	v, _ := member(m, "op")
-	name, _ := v.(string)
-	op := Op(strings.ToLower(name))
-	if op != Add && op != Remove && op != Replace {
-		return nil, badRequest(TypeInvalidSyntax, "The op of an operation is add, remove or replace, not %q", name)
-	}
-	value, hasValue := member(m, "value")
-	if op != Remove && !hasValue {
-		return nil, badRequest(TypeInvalidValue, "The operation %s needs a value", op)
-	}
-	v, _ = member(m, "path")
-	path, ok := v.(string)
-	if !ok && v != nil {
-		return nil, badRequest(TypeInvalidPath, "The path of an operation is a string")
-	}
-	if path != "" {
-		return t.appendAtPath(ops, op, path, value)
-	}
-	if op == Remove {
-		return nil, badRequest(TypeNoTarget, "The operation remove needs a path")
-	}
-	attrs, ok := value.(map[string]any)
-	if !ok {
-		return nil, badRequest(TypeInvalidValue, "The value of an operation without a path is an object")
-	}
-	return t.appendAttributes(ops, op, "", attrs)
-}
-
-// appendAttributes appends the operations for a value without a path, or for an extension's
-// object. As in the body of a POST, unknown and ReadOnly attributes are left out: Okta
-// repeats the id. Keys may be paths of any kind, as Entra sends them.
-func (t *ResourceType) appendAttributes(ops []Operation, op Op, prefix string, attrs map[string]any) ([]Operation, error) {
-	seen := map[string]bool{}
-	for _, key := range sortedKeys(attrs) {
-		path := prefix + key
-		if err := once(seen, strings.ToLower(path)); err != nil {
-			return nil, err
-		}
-		if s, ok := t.schema(path); ok {
-			if prefix != "" || attrs[key] == nil {
-				continue
-			}
-			obj, err := object(attrs[key], key)
-			if err != nil {
-				return nil, err
-			}
-			if s.urn != "" {
-				s.urn += ":"
-			}
-			if ops, err = t.appendAttributes(ops, op, s.urn, obj); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		p, err := filter.ParsePath(path)
-		if err != nil {
-			continue
-		}
-		found, ok := t.resolve(p.Attr)
-		if !ok || found.attr == nil || found.readOnly() || found.urn != "" && p.Schema == "" {
-			continue
-		}
-		if ops, err = t.appendAtPath(ops, op, path, attrs[key]); err != nil {
-			return nil, err
-		}
-	}
-	return ops, nil
-}
-
-func (t *ResourceType) appendAtPath(ops []Operation, op Op, path string, value any) ([]Operation, error) {
-	if s, ok := t.schema(path); ok && s.urn != "" {
-		return t.appendExtension(ops, op, s, value)
-	}
-	p, err := filter.ParsePath(path)
-	if err != nil {
-		return nil, syntaxError(TypeInvalidPath, "path", err)
-	}
-	found, ok := t.resolve(p.Attr)
-	if !ok || found.attr == nil {
-		return nil, badRequest(TypeInvalidPath, "The path has an unknown attribute: %s", p.Attr)
-	}
-	if found.readOnly() {
-		return nil, badRequest(TypeMutability, "The attribute %s is readOnly", found.name())
-	}
-	if p.Filter != nil {
-		if !found.attr.MultiValued {
-			return nil, badRequest(TypeInvalidPath, "The attribute %s does not have several values to filter", p.Attr)
-		}
-		if p.Filter, err = t.checkValueFilter(found.attr, p.Filter); err != nil {
-			return nil, err
-		}
-	}
-	return appendResolved(ops, Operation{op, filter.Path{Attr: found.name(), Filter: p.Filter}, value, found})
-}
-
-// appendExtension appends the operations for a path that is an extension's URN.
-func (t *ResourceType) appendExtension(ops []Operation, op Op, ext target, value any) ([]Operation, error) {
-	if op != Remove && value != nil {
-		obj, err := object(value, ext.urn)
-		if err != nil {
-			return nil, err
-		}
-		return t.appendAttributes(ops, op, ext.urn+":", obj)
-	}
-	for i := range t.Extensions {
-		if e := &t.Extensions[i]; e.Schema.ID == ext.urn && e.Required {
-			return nil, badRequest(TypeMutability, "The extension %s is required", ext.urn)
-		}
-	}
-	// With all of its attributes gone, the extension is too, required attributes or not.
-	for i := range ext.all {
-		if a := &ext.all[i]; a.Mutability != ReadOnly {
-			ops = append(ops, Operation{
-				Op:     Remove,
-				Path:   filter.Path{Attr: filter.Attr{Schema: ext.urn, Name: a.Name}},
-				target: target{urn: ext.urn, attr: a},
-			})
-		}
-	}
-	return ops, nil
-}
-
-// appendResolved puts an operation with a known target in the forms that Operation
-// documents.
-func appendResolved(ops []Operation, o Operation) ([]Operation, error) {
-	attr, sub := o.target.attr, o.target.sub
-	name := o.Path.Attr.String()
-
-	if o.Op == Remove && attr.MultiValued && sub == nil && o.Path.Filter == nil && o.Value != nil {
-		listed, err := removalFilter(attr, name, o.Value)
-		if listed == nil {
-			return ops, err
-		}
-		o.Path.Filter = listed
-	}
-	if o.Op == Remove || o.Value == nil {
-		return appendRemoval(ops, o)
-	}
-
-	switch {
-	case sub != nil:
-		v, err := sub.read(name, o.Value)
-		if err != nil {
-			return nil, err
-		}
-		o.Value = v
-
-	case attr.MultiValued && o.Path.Filter == nil:
-		v, err := attr.read(name, o.Value)
-		if err != nil {
-			return nil, err
-		}
-		if v == nil && o.Op == Add {
-			return ops, nil
-		}
-		o.Value = v
-
-	case attr.MultiValued:
-		v, err := one(name, o.Value)
-		if err == nil {
-			v, err = attr.readOne(name, v)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if v == nil {
-			return nil, badRequest(TypeInvalidValue, "The value for %s is empty", o.Path)
-		}
-		o.Value = v
-
-	case attr.kind() == Complex:
-		return appendSubAttributes(ops, o)
-
-	default:
-		v, err := attr.read(name, o.Value)
-		if err != nil {
-			return nil, err
-		}
-		o.Value = v
-	}
-	if o.Value == nil {
-		return appendRemoval(ops, o)
-	}
-	if leaf := o.leaf(); leaf.Required && !filled(o.Value) {
-		return nil, required(name)
-	}
-	return append(ops, o), nil
-}
-
-// leaf returns the attribute whose value the operation gives.
-func (o Operation) leaf() *Attribute {
-	if o.target.sub != nil {
-		return o.target.sub
-	}
-	return o.target.attr
-}
-
-// one unwraps a list of one value.
-func one(name string, v any) (any, error) {
-	list, ok := v.([]any)
-	if !ok {
-		return v, nil
-	}
-	if len(list) != 1 {
-		return nil, badRequest(TypeInvalidValue, "The path to %s with a filter takes one value", name)
-	}
-	return list[0], nil
-}
-
-func appendRemoval(ops []Operation, o Operation) ([]Operation, error) {
-	if o.leaf().Required && (o.Path.Filter == nil || o.target.sub != nil) {
-		return nil, badRequest(TypeMutability, "The attribute %s is required", o.Path.Attr)
-	}
-	o.Op, o.Value = Remove, nil
-	return append(ops, o), nil
-}
-
-// appendSubAttributes splits an operation on a complex attribute that is not multi-valued.
-// Sub-attributes that the value does not have keep theirs: RFC 7644 §3.5.2.3.
-func appendSubAttributes(ops []Operation, o Operation) ([]Operation, error) {
-	attr := o.target.attr
-	v, err := one(o.Path.Attr.String(), o.Value)
-	if err != nil {
-		return nil, err
-	}
-	if s, ok := v.(string); ok && attr.sub("value") != nil {
-		if s == "" {
-			return appendRemoval(ops, o)
-		}
-		v = map[string]any{"value": s}
-	}
-	m, ok := v.(map[string]any)
-	if !ok {
-		return nil, badRequest(TypeInvalidValue, "The attribute %s is of type %s", o.Path.Attr, attr.kind())
-	}
-	keys, err := attr.subKeys(o.Path.Attr.String(), m)
-	if err != nil {
-		return nil, err
-	}
-	for _, key := range keys {
-		part := o
-		part.target.sub, part.Value = attr.sub(key), m[key]
-		part.Path.Attr = part.target.name()
-		if ops, err = appendResolved(ops, part); err != nil {
-			return nil, err
-		}
-	}
-	return ops, nil
-}
-
-// removalFilter returns a filter for the values that a remove operation lists, by their
-// "value" if they have one and otherwise by all that they have. Entra removes members so. It
-// returns nil if the list is empty, for which nothing is removed.
-func removalFilter(attr *Attribute, name string, value any) (filter.Expr, error) {
-	if list, ok := value.([]any); ok && len(list) == 0 {
-		return nil, nil
-	}
-	v, err := attr.read(name, value)
-	if err != nil {
-		return nil, err
-	}
-	values, _ := v.([]any)
-	if len(values) == 0 {
-		return nil, badRequest(TypeInvalidValue, "The values of %s to remove are empty", name)
-	}
-	equal := func(sub *Attribute, name string, v any) filter.Expr {
-		_, text := v.(string)
-		return filter.Compare{Attr: filter.Attr{Name: name}, Op: filter.Equal, Value: v, CaseExact: text && sub.caseExact()}
-	}
-	terms := make(filter.Or, len(values))
-	for i, v := range values {
-		m, ok := v.(map[string]any)
-		if !ok {
-			terms[i] = equal(attr, "value", v)
-			continue
-		}
-		if id, ok := m["value"]; ok {
-			terms[i] = equal(attr.sub("value"), "value", id)
-			continue
-		}
-		var all filter.And
-		for _, k := range sortedKeys(m) {
-			all = append(all, equal(attr.sub(k), k, m[k]))
-		}
-		terms[i] = all
-		if len(all) == 1 {
-			terms[i] = all[0]
-		}
-	}
-	if len(terms) == 1 {
-		return terms[0], nil
-	}
-	return terms, nil
-}
-
 // patch applies operations to a copy of a normalized resource.
-func (t *ResourceType) patch(current Resource, ops []Operation) (Resource, error) {
+func (t *ResourceType) patch(ctx context.Context, b *budget, current Resource, ops []Operation) (Resource, error) {
 	next := maps.Clone(current)
 	for _, o := range ops {
 		values := map[string]any(next)
 		if o.target.urn != "" {
 			ext, _ := next[o.target.urn].(map[string]any)
-			values = maps.Clone(ext)
-			if values == nil {
+			if values = maps.Clone(ext); values == nil {
 				values = map[string]any{}
 			}
 		}
-		if err := o.apply(values); err != nil {
+		if err := o.apply(ctx, b, values); err != nil {
 			return nil, err
 		}
 		if o.target.urn != "" {
@@ -414,44 +38,31 @@ func (t *ResourceType) patch(current Resource, ops []Operation) (Resource, error
 			return nil, required(name)
 		}
 	}
-	next["schemas"] = t.schemas(next)
 	return next, nil
 }
 
 // apply changes values, the resource or one of its extensions. It copies the lists and
 // objects that it changes.
-func (o Operation) apply(values map[string]any) error {
+func (o Operation) apply(ctx context.Context, b *budget, values map[string]any) error {
 	attr, sub := o.target.attr, o.target.sub
 	old := values[attr.Name]
-
-	if o.Op == Remove && o.leaf().Mutability == WriteOnly {
-		return badRequest(TypeMutability, "The attribute %s is writeOnly and can only be replaced", o.Path.Attr)
-	}
-
 	var next any
 	var err error
 	switch {
-	case !attr.MultiValued && sub == nil:
-		if err := o.checkImmutable(attr, old, o.Value); err != nil {
-			return err
-		}
-		next = o.Value
-
-	case !attr.MultiValued:
+	case attr.MultiValued:
+		list, _ := old.([]any)
+		next, err = o.applyToList(ctx, b, list)
+	case sub != nil:
 		m, _ := old.(map[string]any)
 		next, err = o.applyToValue(m)
-
 	default:
-		list, _ := old.([]any)
-		next, err = o.applyToList(slices.Clone(list))
+		next = o.Value
 	}
 	if err != nil {
 		return err
 	}
-	if attr.MultiValued || sub != nil {
-		if err := o.checkImmutable(attr, old, next); err != nil {
-			return err
-		}
+	if err := checkImmutable(attr, o.Path.Attr.String(), old, next); err != nil {
+		return err
 	}
 	// Removal without a filter was refused already, unless it is of the whole extension.
 	if o.Path.Filter != nil && attr.Required && filled(old) && !filled(next) {
@@ -466,9 +77,9 @@ func (o Operation) apply(values map[string]any) error {
 }
 
 // checkImmutable refuses to change a value that an Immutable attribute has.
-func (o Operation) checkImmutable(a *Attribute, old, next any) error {
+func checkImmutable(a *Attribute, name string, old, next any) error {
 	if a.Mutability == Immutable && filled(old) && !reflect.DeepEqual(old, next) {
-		return badRequest(TypeMutability, "The attribute %s is immutable", o.Path.Attr)
+		return badRequest(TypeMutability, "The attribute %s is immutable", name)
 	}
 	return nil
 }
@@ -476,45 +87,60 @@ func (o Operation) checkImmutable(a *Attribute, old, next any) error {
 // applyToValue returns a complex value with the operation's sub-attribute changed.
 func (o Operation) applyToValue(m map[string]any) (any, error) {
 	sub := o.target.sub
-	if err := o.checkImmutable(sub, m[sub.Name], o.Value); err != nil {
+	if err := checkImmutable(sub, o.Path.Attr.String(), m[sub.Name], o.Value); err != nil {
 		return nil, err
 	}
-	m = maps.Clone(m)
-	if m == nil {
-		m = map[string]any{}
+	next := maps.Clone(m)
+	if next == nil {
+		next = map[string]any{}
 	}
 	if o.Op == Remove {
-		delete(m, sub.Name)
+		delete(next, sub.Name)
 	} else {
-		if sub.Name == "value" && m["value"] != o.Value {
-			// It referred to the old value.
-			delete(m, "$ref")
-		}
-		m[sub.Name] = o.Value
+		next[sub.Name] = o.Value
 	}
-	if len(m) == 0 {
+	o.target.attr.dropStale(m, next)
+	if len(next) == 0 {
 		return nil, nil
 	}
-	return m, nil
+	return next, nil
 }
 
-// applyToList applies the operation to the values of a multi-valued attribute. It may change
-// list, but not the values in it.
-func (o Operation) applyToList(list []any) (any, error) {
-	attr, sub := o.target.attr, o.target.sub
-	if o.Path.Filter == nil && sub == nil {
-		switch o.Op {
-		case Remove:
-			return nil, nil
-		case Replace:
-			return o.Value, nil
+// dropStale removes the ReadOnly sub-attributes of next if its "value" is not that of old,
+// which they described: a manager's displayName, or whether an address is verified.
+func (a *Attribute) dropStale(old, next map[string]any) {
+	if reflect.DeepEqual(old["value"], next["value"]) {
+		return
+	}
+	for _, sub := range a.SubAttributes {
+		if sub.Mutability == ReadOnly {
+			delete(next, sub.Name)
 		}
-		added, _ := o.Value.([]any)
-		list, at := attr.addValues(list, added)
-		return onePrimary(list, at), nil
+	}
+}
+
+// applyToList applies the operation to the values of a multi-valued attribute, and returns
+// them in a new list.
+func (o Operation) applyToList(ctx context.Context, b *budget, list []any) (any, error) {
+	attr, sub := o.target.attr, o.target.sub
+	if o.whole() && o.Op == Remove {
+		return nil, nil
+	}
+	matches, cost := o.matcher()
+	if o.whole() && !attr.valueIdentifies() {
+		cost = 2 // for a larger index
+	}
+	if err := b.spend(ctx, cost*size(list)); err != nil {
+		return nil, err
+	}
+	if o.whole() {
+		values, _ := o.Value.([]any)
+		if o.Op == Replace {
+			return attr.keepReadOnly(list, values), nil
+		}
+		return onePrimary(attr.addValues(list, values)), nil
 	}
 
-	matches := o.matcher()
 	var touched []int
 	next := make([]any, 0, len(list))
 	for _, v := range list {
@@ -538,44 +164,64 @@ func (o Operation) applyToList(list []any) (any, error) {
 		}
 		next, touched = attr.addValues(next, []any{v})
 	}
-	if len(touched) > 1 && o.setsPrimary() {
+	if len(touched) > 1 && (sub == nil || sub.Name == "primary") && o.setsPrimary() {
 		return nil, badRequest(TypeInvalidValue, "More than one of %s would be primary", attr.Name)
 	}
 	return onePrimary(next, touched), nil
 }
 
-func (o Operation) setsPrimary() bool {
-	return isPrimary(o.Value) || o.target.sub != nil && o.target.sub.Name == "primary" && o.Value == true
-}
-
-// matcher returns the test for the values that the operation's path selects.
-func (o Operation) matcher() func(v any) bool {
-	if o.Path.Filter == nil {
-		return func(any) bool { return true }
+// matcher returns the test for the values that the operation's path selects, and what it
+// costs for each.
+func (o Operation) matcher() (matches func(v any) bool, cost int) {
+	first := o.Path.Filter
+	if or, ok := first.(filter.Or); ok {
+		first = or[0]
 	}
 	// Removing many members from a large group should not compare each with each.
-	if ids, ok := filter.AnyOf(o.Path.Filter, "value"); ok {
-		value := o.target.attr.sub("value")
-		if o.target.attr.kind() != Complex {
-			value = o.target.attr
-		}
-		set := make(map[string]bool, len(ids))
-		for _, id := range ids {
-			set[value.fold(id)] = true
-		}
-		return func(v any) bool {
-			if m, ok := v.(map[string]any); ok {
-				v = m["value"]
-			}
-			s, ok := v.(string)
-			return ok && set[value.fold(s)]
+	if c, ok := first.(filter.Compare); ok {
+		if names, ok := filter.AnyOf(o.Path.Filter, c.Attr.Name); ok {
+			return o.target.attr.anyOf(c.Attr.Name, names), 1
 		}
 	}
-	return func(v any) bool { return matchValue(o.Path.Filter, v) }
+	return valueMatcher(o.Path.Filter), max(terms(o.Path.Filter), 1)
+}
+
+// anyOf returns the test for values whose sub-attribute called name equals one of the given
+// strings.
+func (a *Attribute) anyOf(name string, strs []string) func(v any) bool {
+	leaf := a
+	if a.kind() == Complex {
+		leaf = a.sub(name)
+	}
+	set := make(map[string]bool, len(strs))
+	for _, s := range strs {
+		set[leaf.fold(s)] = true
+	}
+	return func(v any) bool {
+		if m, ok := v.(map[string]any); ok {
+			v = m[name]
+		}
+		s, ok := v.(string)
+		return ok && set[leaf.fold(s)]
+	}
+}
+
+// valueMatcher returns the test for values of a multi-valued attribute that match the filter
+// of a value path.
+func valueMatcher(e filter.Expr) func(v any) bool {
+	match := filter.Matcher(e)
+	return func(v any) bool {
+		m, ok := v.(map[string]any)
+		if !ok {
+			m = map[string]any{"value": v}
+		}
+		return match(m)
+	}
 }
 
 // applyToMatch returns what becomes of a value that the path selects, nil if it is removed.
 func (o Operation) applyToMatch(v any) (any, error) {
+	attr := o.target.attr
 	if o.target.sub != nil {
 		m, _ := v.(map[string]any)
 		return o.applyToValue(m)
@@ -593,17 +239,21 @@ func (o Operation) applyToMatch(v any) (any, error) {
 	next := maps.Clone(old)
 	if o.Op == Replace {
 		next, _ = seed(o.Path.Filter)
-		for _, sub := range o.target.attr.SubAttributes {
+		for _, sub := range attr.SubAttributes {
 			if v, ok := old[sub.Name]; ok && sub.Mutability != ReadWrite && sub.Mutability != "" {
 				next[sub.Name] = v
 			}
 		}
 	}
 	maps.Copy(next, given)
-	for i := range o.target.attr.SubAttributes {
-		sub := &o.target.attr.SubAttributes[i]
-		if err := o.checkImmutable(sub, old[sub.Name], next[sub.Name]); err != nil {
+	attr.dropStale(old, next)
+	for i := range attr.SubAttributes {
+		sub := &attr.SubAttributes[i]
+		if err := checkImmutable(sub, o.Path.Attr.String()+"."+sub.Name, old[sub.Name], next[sub.Name]); err != nil {
 			return nil, err
+		}
+		if sub.Required && sub.Mutability != ReadOnly && filled(old[sub.Name]) && !filled(next[sub.Name]) {
+			return nil, required(o.Path.Attr.String() + "." + sub.Name)
 		}
 	}
 	return next, nil
@@ -622,19 +272,27 @@ func (o Operation) newValue() (any, error) {
 		return nil, noTarget
 	}
 	v, ok := seed(o.Path.Filter)
-	// A filter on "value" names a certain value, such as a member, which should exist.
-	if _, named := v["value"]; !ok || named {
-		return nil, noTarget
-	}
-	if sub != nil {
-		v[sub.Name] = o.Value
-		return v, nil
-	}
-	given, ok := o.Value.(map[string]any)
 	if !ok {
 		return nil, noTarget
 	}
-	maps.Copy(v, given)
+	for name := range v {
+		// A filter on "value" names a certain value, such as a member, which should exist.
+		if s := attr.sub(name); s == nil || s.Name == "value" || s.Mutability == ReadOnly {
+			return nil, noTarget
+		}
+	}
+	if sub != nil {
+		v[sub.Name] = o.Value
+	} else {
+		given, ok := o.Value.(map[string]any)
+		if !ok {
+			return nil, noTarget
+		}
+		maps.Copy(v, given)
+	}
+	if missing := missing(v, attr.Name+".", attr.SubAttributes); len(missing) > 0 {
+		return nil, required(missing[0])
+	}
 	return v, nil
 }
 
@@ -655,11 +313,16 @@ func seed(e filter.Expr) (map[string]any, bool) {
 		}
 	case filter.And:
 		for _, term := range e {
-			v, ok := seed(term)
+			more, ok := seed(term)
+			for name, v := range more {
+				if had, twice := values[name]; twice && had != v {
+					ok = false
+				}
+				values[name] = v
+			}
 			if !ok {
 				return values, false
 			}
-			maps.Copy(values, v)
 		}
 		return values, true
 	}
@@ -692,6 +355,7 @@ func onePrimary(list []any, at []int) []any {
 // change taken from current.
 func (t *ResourceType) replace(current, next Resource) (Resource, error) {
 	next = maps.Clone(next)
+	keepBooleans(current, next, t.Schema.Attributes)
 	if err := keep(current, next, "", commonAttributes); err != nil {
 		return nil, err
 	}
@@ -702,10 +366,10 @@ func (t *ResourceType) replace(current, next Resource) (Resource, error) {
 		urn := e.Schema.ID
 		old, _ := current[urn].(map[string]any)
 		ext, _ := next[urn].(map[string]any)
-		ext = maps.Clone(ext)
-		if ext == nil {
+		if ext = maps.Clone(ext); ext == nil {
 			ext = map[string]any{}
 		}
+		keepBooleans(old, ext, e.Schema.Attributes)
 		if err := keep(old, ext, urn+":", e.Schema.Attributes); err != nil {
 			return nil, err
 		}
@@ -713,12 +377,21 @@ func (t *ResourceType) replace(current, next Resource) (Resource, error) {
 			next[urn] = ext
 		}
 	}
-	next["schemas"] = t.schemas(next)
 	return next, nil
 }
 
-// keep copies ReadOnly and Immutable attributes from old to next. It refuses another value
-// for an Immutable one that has a value: RFC 7644 §3.5.1.
+// keepBooleans copies to next the booleans that a PUT leaves out: see [target.boolean].
+func keepBooleans(old, next map[string]any, attrs []Attribute) {
+	for i := range attrs {
+		name := attrs[i].Name
+		if was, ok := old[name]; ok && next[name] == nil && (target{attr: &attrs[i]}).boolean() {
+			next[name] = was
+		}
+	}
+}
+
+// keep copies to next what is ReadOnly or Immutable in old. It refuses another value for an
+// Immutable attribute that has one: RFC 7644 §3.5.1.
 func keep(old, next map[string]any, prefix string, attrs []Attribute) error {
 	for i := range attrs {
 		a := &attrs[i]
@@ -726,27 +399,61 @@ func keep(old, next map[string]any, prefix string, attrs []Attribute) error {
 		if !ok {
 			continue
 		}
-		switch a.Mutability {
-		case ReadOnly:
-			next[a.Name] = was
-			continue
-		case Immutable:
-			if v, ok := next[a.Name]; ok && filled(was) && !reflect.DeepEqual(v, was) {
-				return badRequest(TypeMutability, "The attribute %s is immutable", prefix+a.Name)
+		now, given := next[a.Name]
+		if given {
+			if err := checkImmutable(a, prefix+a.Name, was, now); err != nil {
+				return err
 			}
+		}
+		if a.Mutability == ReadOnly || a.Mutability == Immutable {
 			next[a.Name] = was
 			continue
 		}
-		oldSubs, ok := was.(map[string]any)
-		subs, ok2 := next[a.Name].(map[string]any)
-		if !ok || !ok2 {
-			continue
+		switch now := now.(type) {
+		case []any:
+			list, _ := was.([]any)
+			next[a.Name] = a.keepReadOnly(list, now)
+		case map[string]any:
+			m, _ := was.(map[string]any)
+			now = maps.Clone(now)
+			if err := keep(m, now, prefix+a.Name+".", a.SubAttributes); err != nil {
+				return err
+			}
+			a.dropStale(m, now)
+			next[a.Name] = now
 		}
-		subs = maps.Clone(subs)
-		if err := keep(oldSubs, subs, prefix+a.Name+".", a.SubAttributes); err != nil {
-			return err
-		}
-		next[a.Name] = subs
 	}
 	return nil
+}
+
+// keepReadOnly returns the values of next, which take the place of old, with the ReadOnly
+// sub-attributes that those with the same "value" had.
+func (a *Attribute) keepReadOnly(old, next []any) []any {
+	readOnly := slices.DeleteFunc(slices.Clone(a.SubAttributes), func(s Attribute) bool { return s.Mutability != ReadOnly })
+	value := a.sub("value")
+	if len(readOnly) == 0 || value == nil {
+		return next
+	}
+	had := make(map[string]map[string]any, len(old))
+	for _, v := range old {
+		m, _ := v.(map[string]any)
+		if s, _ := m["value"].(string); s != "" && had[value.fold(s)] == nil {
+			had[value.fold(s)] = m
+		}
+	}
+	out := slices.Clone(next)
+	for i, v := range out {
+		m, _ := v.(map[string]any)
+		s, _ := m["value"].(string)
+		if was := had[value.fold(s)]; was != nil {
+			m = maps.Clone(m)
+			for _, sub := range readOnly {
+				if v, ok := was[sub.Name]; ok {
+					m[sub.Name] = v
+				}
+			}
+			out[i] = m
+		}
+	}
+	return out
 }

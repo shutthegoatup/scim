@@ -1,6 +1,7 @@
 package filter
 
 import (
+	"bytes"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"fmt"
@@ -137,6 +138,9 @@ func newParser(s string) (*parser, error) {
 	if !utf8.ValidString(s) {
 		return nil, &SyntaxError{0, "invalid UTF-8"}
 	}
+	if i := strings.IndexByte(s, 0); i >= 0 {
+		return nil, &SyntaxError{i, "the character NUL"}
+	}
 	p := &parser{in: s}
 	return p, p.next()
 }
@@ -173,6 +177,10 @@ func (p *parser) next() error {
 		text, err := jsontext.AppendUnquote(nil, rest[:n])
 		if err != nil {
 			return p.errorf("malformed string")
+		}
+		// JSON has it, but databases do not.
+		if bytes.IndexByte(text, 0) >= 0 {
+			return p.errorf("a string with the character NUL")
 		}
 		p.tok.kind, p.tok.text = quoted, string(text)
 	default:

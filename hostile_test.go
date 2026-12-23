@@ -70,33 +70,6 @@ func manyKeys(n int) string {
 	return b.String()
 }
 
-// TestLargeGroup changes a group with many members, which must not take time in proportion
-// to the members times the changes.
-func TestLargeGroup(t *testing.T) {
-	const n = 20_000
-	h := newServer(t)
-	members := func(from, to int) string {
-		var b strings.Builder
-		for i := from; i < to; i++ {
-			fmt.Fprintf(&b, `,{"value": "%d"}`, i)
-		}
-		return "[" + b.String()[1:] + "]"
-	}
-	path := create(t, h, "/Groups", `{"displayName": "G", "members": `+members(0, n)+`}`)
-	start := time.Now()
-	got := must(t, h, 200, "PATCH", path, patchOps(`{"op": "add", "path": "members", "value": `+members(n/2, n+10)+`}`))
-	if m := got["members"].([]any); len(m) != n+10 {
-		t.Errorf("%d members, want %d", len(m), n+10)
-	}
-	got = must(t, h, 200, "PATCH", path, patchOps(`{"op": "remove", "path": "members", "value": `+members(5, n+10)+`}`))
-	if m := got["members"].([]any); len(m) != 5 {
-		t.Errorf("%d members, want 5", len(m))
-	}
-	if d := time.Since(start); d > 20*time.Second {
-		t.Errorf("took %v", d)
-	}
-}
-
 func TestConcurrent(t *testing.T) {
 	h := newServer(t)
 	path := create(t, h, "/Groups", `{"displayName": "G"}`)

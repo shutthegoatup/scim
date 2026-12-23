@@ -7,7 +7,7 @@
 // package scim hands to a store have also been checked against the resource type's schemas,
 // which leaves a store fewer cases: see scim.Query.
 //
-// [Match] evaluates a filter in memory, for stores that have no query language of their own.
+// [Matcher] evaluates a filter in memory, for stores that have no query language of their own.
 package filter
 
 import (

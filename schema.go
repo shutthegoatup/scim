@@ -23,7 +23,7 @@ type Schema struct {
 type Attribute struct {
 	Name string
 	// Type is String if empty.
-	Type        Type
+	Type        DataType
 	MultiValued bool
 	Description string
 	Required    bool
@@ -37,28 +37,30 @@ type Attribute struct {
 	// Uniqueness is UniqueNone if empty. It tells clients what the store enforces.
 	Uniqueness Uniqueness
 	// ReferenceTypes says what a Reference refers to: names of resource types, "external"
-	// or "uri".
+	// or "uri". The handler fills in a ReadOnly sub-attribute called $ref that refers to
+	// resources it serves, by the "value" next to it, and by its "type" if they may be of
+	// several types.
 	ReferenceTypes []string
 	// SubAttributes are the attributes of a Complex attribute. They cannot be complex.
 	SubAttributes []Attribute
 }
 
-// Type is the data type of an attribute.
-type Type string
+// DataType is the type of an attribute's values.
+type DataType string
 
 // The data types.
 const (
-	String  Type = "string"
-	Boolean Type = "boolean"
-	Decimal Type = "decimal"
-	Integer Type = "integer"
+	String  DataType = "string"
+	Boolean DataType = "boolean"
+	Decimal DataType = "decimal"
+	Integer DataType = "integer"
 	// DateTime is a string in the format of RFC 3339.
-	DateTime Type = "dateTime"
+	DateTime DataType = "dateTime"
 	// Binary is a base64 string.
-	Binary Type = "binary"
+	Binary DataType = "binary"
 	// Reference is a string holding a URI.
-	Reference Type = "reference"
-	Complex   Type = "complex"
+	Reference DataType = "reference"
+	Complex   DataType = "complex"
 )
 
 // Mutability says how clients may change an attribute.
@@ -68,6 +70,8 @@ type Mutability string
 const (
 	ReadWrite Mutability = "readWrite"
 	// ReadOnly attributes are the host's to set. In a request's resource they are ignored.
+	// ReadOnly sub-attributes of a value describe its "value": the handler drops them when a
+	// client changes that.
 	ReadOnly Mutability = "readOnly"
 	// Immutable attributes can be set once.
 	Immutable Mutability = "immutable"
@@ -104,7 +108,7 @@ const (
 func (a Attribute) MarshalJSON() ([]byte, error) {
 	out := struct {
 		Name            string      `json:"name"`
-		Type            Type        `json:"type"`
+		Type            DataType    `json:"type"`
 		MultiValued     bool        `json:"multiValued"`
 		Description     string      `json:"description,omitempty"`
 		Required        bool        `json:"required"`
@@ -135,7 +139,7 @@ func (a Attribute) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
-func (a *Attribute) kind() Type { return cmp.Or(a.Type, String) }
+func (a *Attribute) kind() DataType { return cmp.Or(a.Type, String) }
 
 // caseExact is always true of references and binaries: RFC 7643 §2.3.6 and §2.3.7.
 func (a *Attribute) caseExact() bool {

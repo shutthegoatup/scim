@@ -39,7 +39,7 @@ func (h *handler) serviceProviderConfig(w http.ResponseWriter, r *http.Request) 
 		"patch":   supported(true),
 		"bulk": map[string]any{
 			"supported":      h.MaxBulkOperations > 0,
-			"maxOperations":  max(h.MaxBulkOperations, 0),
+			"maxOperations":  h.MaxBulkOperations,
 			"maxPayloadSize": h.MaxBodySize,
 		},
 		"filter":                map[string]any{"supported": true, "maxResults": h.MaxResults},
@@ -52,9 +52,7 @@ func (h *handler) serviceProviderConfig(w http.ResponseWriter, r *http.Request) 
 	if h.DocumentationURI != "" {
 		doc["documentationUri"] = h.DocumentationURI
 	}
-	w.Header().Set("Location", location)
-	writeJSON(w, http.StatusOK, doc)
-	return nil
+	return writeJSON(w, http.StatusOK, doc, "Location", location)
 }
 
 func (t *ResourceType) document(base string) map[string]any {
@@ -142,19 +140,17 @@ func (h *handler) getSchema(w http.ResponseWriter, r *http.Request) error {
 // writeDocuments refuses filters, so that a client does not take the answer for a filtered
 // one: RFC 7644 §4.
 func writeDocuments(w http.ResponseWriter, r *http.Request, docs []any) error {
-	if param(r.URL.Query(), "filter") != "" {
+	if param(r.URL.Query(), "filter") != nil {
 		return &Error{Status: http.StatusForbidden, Detail: "This endpoint cannot be filtered"}
 	}
-	writeJSON(w, http.StatusOK, listResponse(docs, len(docs), 1))
-	return nil
+	return writeJSON(w, http.StatusOK, listResponse(docs, len(docs), 1))
 }
 
 func writeDocument(w http.ResponseWriter, r *http.Request, docs []any) error {
 	id := r.PathValue("id")
 	for _, doc := range docs {
 		if m, _ := doc.(map[string]any); strings.EqualFold(m["id"].(string), id) {
-			writeJSON(w, http.StatusOK, m)
-			return nil
+			return writeJSON(w, http.StatusOK, m)
 		}
 	}
 	return NotFound(id)

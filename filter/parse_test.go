@@ -263,7 +263,7 @@ func FuzzParse(f *testing.F) {
 			if err == nil && !reflect.DeepEqual(again, e) {
 				t.Fatalf("%q was parsed to %#v, but its text %q to %#v", s, e, e, again)
 			}
-			Match(e, map[string]any{"a": "x", "b": []any{map[string]any{"c": 1.5}, "y", nil}, "d": map[string]any{"e": true}})
+			Matcher(e)(map[string]any{"a": "x", "b": []any{map[string]any{"c": 1.5}, "y", nil}, "d": map[string]any{"e": true}})
 		}
 		if p, err := ParsePath(s); err == nil {
 			again, err := ParsePath(p.String())

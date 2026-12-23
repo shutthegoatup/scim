@@ -48,6 +48,9 @@ func TestSchemasMatchRFC(t *testing.T) {
 		// An id is compared exactly wherever it is.
 		"Group.members.value.caseExact: true, not false",
 		"User.groups.value.caseExact: true, not false",
+		// The handler makes it.
+		"EnterpriseUser.manager.$ref.mutability: readOnly, not readWrite",
+		"Group.members.$ref.mutability: readOnly, not immutable",
 		// A member without its id says nothing.
 		"Group.members.value.required: true, not false",
 	}
@@ -217,7 +220,7 @@ func TestDiscovery(t *testing.T) {
 		equal(t, must(t, h, 200, "GET", "/ServiceProviderConfig", ""), `{
 			"schemas": ["urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig"],
 			"patch": {"supported": true},
-			"bulk": {"supported": true, "maxOperations": 1000, "maxPayloadSize": 4194304},
+			"bulk": {"supported": false, "maxOperations": 0, "maxPayloadSize": 4194304},
 			"filter": {"supported": true, "maxResults": 200},
 			"changePassword": {"supported": false},
 			"sort": {"supported": false},
@@ -229,7 +232,7 @@ func TestDiscovery(t *testing.T) {
 	t.Run("configured", func(t *testing.T) {
 		h := newHandler(t, scim.Config{
 			ResourceTypes: []scim.ResourceType{scim.Users(&scimtest.Store{})},
-			Sort:          true, ETag: true, MaxBodySize: 1000, MaxResults: 5, MaxBulkOperations: -1,
+			Sort:          true, ETag: true, MaxBodySize: 1000, MaxResults: 5,
 			DocumentationURI: "https://example.com/help",
 			AuthenticationSchemes: []scim.AuthenticationScheme{
 				{Type: "oauthbearertoken", Name: "Bearer token", Description: "A token from the settings page.", Primary: true},

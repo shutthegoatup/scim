@@ -1,6 +1,8 @@
 package scim
 
 import (
+	"context"
+	"maps"
 	"slices"
 	"strings"
 
@@ -64,29 +66,42 @@ func (s Selection) includes(urn string, a, sub *Attribute) bool {
 	})
 }
 
-// includesValue reports whether a value of a multi-valued attribute passes the filters that
-// the client put in the attribute's name, as in attributes=emails[type eq "work"].
-func (s Selection) includesValue(urn string, a *Attribute, v any) bool {
-	matches := func(p filter.Path) bool {
-		return p.Schema == urn && p.Name == a.Name && (p.Filter == nil || matchValue(p.Filter, v))
-	}
+// valueFilter returns the test for the values of a multi-valued attribute that pass the filters
+// the client put in the attribute's name, as in attributes=emails[type eq "work"], and what it
+// costs for each. The test is nil if they all do.
+func (s Selection) valueFilter(urn string, a *Attribute) (test func(v any) bool, cost int) {
 	if a.Returned == ReturnedAlways {
-		return true
+		return nil, 0
 	}
-	if slices.ContainsFunc(s.exclude, func(p filter.Path) bool { return p.Sub == "" && matches(p) }) {
-		return false
+	matchers := func(paths []filter.Path) (tests []func(v any) bool, all bool) {
+		for _, p := range paths {
+			switch {
+			case p.Schema != urn || p.Name != a.Name:
+			case p.Filter == nil:
+				all = true
+			default:
+				tests = append(tests, valueMatcher(p.Filter))
+				cost += terms(p.Filter)
+			}
+		}
+		return tests, all
 	}
-	return s.only == nil || slices.ContainsFunc(s.only, matches)
+	matches := func(tests []func(v any) bool, v any) bool {
+		return slices.ContainsFunc(tests, func(test func(v any) bool) bool { return test(v) })
+	}
+	only, all := matchers(s.only)
+	all = all || s.only == nil
+	// A path to a sub-attribute excludes no whole value.
+	exclude, _ := matchers(slices.DeleteFunc(slices.Clone(s.exclude), func(p filter.Path) bool { return p.Sub != "" }))
+	if all && exclude == nil {
+		return nil, 0
+	}
+	return func(v any) bool { return (all || matches(only, v)) && !matches(exclude, v) }, cost
 }
 
-// matchValue reports whether one value of a multi-valued attribute matches the filter of a
-// value path.
-func matchValue(e filter.Expr, v any) bool {
-	return filter.Match(
-		filter.ValuePath{Attr: filter.Attr{Name: "values"}, Filter: e},
-		map[string]any{"values": []any{v}},
-	)
-}
+// maxNames limits the names in each of attributes and excludedAttributes. The User and its
+// extension have about a hundred, sub-attributes too.
+const maxNames = 1000
 
 // selection resolves the attributes and excludedAttributes of a request. Names that the
 // schemas don't have are left out.
@@ -104,6 +119,13 @@ func (t *ResourceType) selection(only, exclude []filter.Path) (Selection, error)
 }
 
 func (t *ResourceType) appendPaths(paths, add []filter.Path) ([]filter.Path, error) {
+	seen := map[string]bool{}
+	include := func(p filter.Path) {
+		if s := p.String(); !seen[s] {
+			seen[s] = true
+			paths = append(paths, p)
+		}
+	}
 	for _, p := range add {
 		found, ok := t.resolve(p.Attr)
 		if !ok {
@@ -111,7 +133,7 @@ func (t *ResourceType) appendPaths(paths, add []filter.Path) ([]filter.Path, err
 		}
 		if found.attr == nil {
 			for _, a := range found.all {
-				paths = append(paths, filter.Path{Attr: filter.Attr{Schema: found.urn, Name: a.Name}})
+				include(filter.Path{Attr: filter.Attr{Schema: found.urn, Name: a.Name}})
 			}
 			continue
 		}
@@ -122,39 +144,49 @@ func (t *ResourceType) appendPaths(paths, add []filter.Path) ([]filter.Path, err
 				return nil, err
 			}
 		}
-		paths = append(paths, checked)
+		include(checked)
 	}
 	return paths, nil
 }
 
 // present shapes a normalized resource for a client: what the selection includes, in the
-// schemas' terms, with the parts of meta and schemas that the handler supplies.
-func (t *ResourceType) present(r Resource, location string, sel Selection) Resource {
+// schemas' terms, with what the handler supplies itself.
+func (h *handler) present(ctx context.Context, b *budget, base string, t *ResourceType, r Resource, sel Selection) (Resource, error) {
+	if err := b.spend(ctx, 0); err != nil {
+		return nil, err
+	}
+	p := presenter{h: h, base: base, selection: sel}
 	meta := map[string]any{}
 	if m, ok := r["meta"].(map[string]any); ok {
-		for k, v := range m {
-			meta[k] = v
-		}
+		meta = maps.Clone(m)
 	}
-	meta["resourceType"], meta["location"] = t.Name, location
+	meta["resourceType"], meta["location"] = t.Name, location(base, t, r.ID())
 	delete(meta, "version")
 	if v := etag(r.version()); v != "" {
 		meta["version"] = v
 	}
 	common := map[string]any{"id": r["id"], "externalId": r["externalId"], "meta": meta}
 
-	out := Resource(sel.pick("", commonAttributes, common))
-	for k, v := range sel.pick("", t.Schema.Attributes, r) {
-		out[k] = v
+	picked, err := p.pick(ctx, b, "", commonAttributes, common)
+	if err != nil {
+		return nil, err
 	}
+	out := Resource(picked)
+	if picked, err = p.pick(ctx, b, "", t.Schema.Attributes, r); err != nil {
+		return nil, err
+	}
+	maps.Copy(out, picked)
 	for _, e := range t.Extensions {
 		values, _ := r[e.Schema.ID].(map[string]any)
-		if values = sel.pick(e.Schema.ID, e.Schema.Attributes, values); len(values) > 0 {
-			out[e.Schema.ID] = values
+		if picked, err = p.pick(ctx, b, e.Schema.ID, e.Schema.Attributes, values); err != nil {
+			return nil, err
+		}
+		if len(picked) > 0 {
+			out[e.Schema.ID] = picked
 		}
 	}
 	out["schemas"] = t.schemas(out)
-	return out
+	return out, nil
 }
 
 // schemas lists the schemas whose attributes a resource has.
@@ -168,25 +200,38 @@ func (t *ResourceType) schemas(r Resource) []any {
 	return ids
 }
 
-func (s Selection) pick(urn string, attrs []Attribute, values map[string]any) map[string]any {
+type presenter struct {
+	h         *handler
+	base      string
+	selection Selection
+}
+
+func (p presenter) pick(ctx context.Context, b *budget, urn string, attrs []Attribute, values map[string]any) (map[string]any, error) {
 	out := map[string]any{}
 	for i := range attrs {
 		a := &attrs[i]
 		v := values[a.Name]
-		if v == nil || !s.includes(urn, a, nil) {
+		if v == nil || !p.selection.includes(urn, a, nil) {
 			continue
 		}
+		pickSubs := p.subPicker(urn, a)
 		list, ok := v.([]any)
 		if !ok {
-			if v = s.pickSubs(urn, a, v); v != nil {
+			if v = pickSubs(v); v != nil {
 				out[a.Name] = v
 			}
 			continue
 		}
+		passes, cost := p.selection.valueFilter(urn, a)
+		if passes != nil {
+			if err := b.spend(ctx, cost*size(list)); err != nil {
+				return nil, err
+			}
+		}
 		picked := make([]any, 0, len(list))
 		for _, v := range list {
-			if s.includesValue(urn, a, v) {
-				if v = s.pickSubs(urn, a, v); v != nil {
+			if passes == nil || passes(v) {
+				if v = pickSubs(v); v != nil {
 					picked = append(picked, v)
 				}
 			}
@@ -195,37 +240,85 @@ func (s Selection) pick(urn string, attrs []Attribute, values map[string]any) ma
 			out[a.Name] = picked
 		}
 	}
-	return out
+	return out, nil
 }
 
-// pickSubs leaves out the sub-attributes of a complex value that are not included. It
-// returns nil if none are left.
-func (s Selection) pickSubs(urn string, a *Attribute, v any) any {
-	m, ok := v.(map[string]any)
-	if !ok || a.kind() != Complex {
-		return v
+// subPicker returns a function that leaves out the sub-attributes of a complex value that are
+// not included, and fills in its $ref. The function returns nil if none are left.
+func (p presenter) subPicker(urn string, a *Attribute) func(v any) any {
+	if a.kind() != Complex {
+		return func(v any) any { return v }
 	}
-	out := map[string]any{}
+	var names []string
+	reference := func(map[string]any) any { return nil }
 	for i := range a.SubAttributes {
 		sub := &a.SubAttributes[i]
-		if v, ok := m[sub.Name]; ok && s.includes(urn, a, sub) {
-			out[sub.Name] = v
+		if !p.selection.includes(urn, a, sub) {
+			continue
+		}
+		names = append(names, sub.Name)
+		if sub.Name == "$ref" && sub.Mutability == ReadOnly {
+			reference = p.reference(sub.ReferenceTypes)
 		}
 	}
-	if len(out) == 0 {
-		return nil
+	return func(v any) any {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return v
+		}
+		out := make(map[string]any, len(names))
+		for _, name := range names {
+			v := m[name]
+			if v == nil && name == "$ref" {
+				v = reference(m)
+			}
+			if v != nil {
+				out[name] = v
+			}
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
 	}
-	return out
 }
 
-// splitNames parses the names in an attributes or excludedAttributes parameter.
-func splitNames(param, names string) ([]filter.Path, error) {
-	if strings.TrimSpace(names) == "" {
-		return nil, nil
+// reference returns a function that makes the $ref for a complex value which refers to one of
+// the types by its "value", or nil if it cannot tell which. It believes a "type" only where
+// there is a choice: that of a user's group says something else.
+func (p presenter) reference(types []string) func(m map[string]any) any {
+	var served []*ResourceType
+	for i := range p.h.ResourceTypes {
+		if t := &p.h.ResourceTypes[i]; slices.Contains(types, t.Name) {
+			served = append(served, t)
+		}
 	}
-	paths, err := filter.ParsePaths(names)
+	return func(m map[string]any) any {
+		id, _ := m["value"].(string)
+		typ, _ := m["type"].(string)
+		if id == "" {
+			return nil
+		}
+		for _, t := range served {
+			if len(types) == 1 || strings.EqualFold(t.Name, typ) || typ == "" && len(served) == 1 {
+				return location(p.base, t, id)
+			}
+		}
+		return nil
+	}
+}
+
+// appendNames parses the names in an attributes or excludedAttributes parameter.
+func appendNames(paths []filter.Path, param, names string) ([]filter.Path, error) {
+	if strings.TrimSpace(names) == "" {
+		return paths, nil
+	}
+	more, err := filter.ParsePaths(names)
 	if err != nil {
 		return nil, syntaxError(TypeInvalidValue, param, err)
+	}
+	if paths = append(paths, more...); len(paths) > maxNames {
+		return nil, badRequest(TypeInvalidValue, "%s can have at most %d names", param, maxNames)
 	}
 	return paths, nil
 }

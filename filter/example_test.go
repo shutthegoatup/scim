@@ -16,6 +16,7 @@ import (
 var (
 	columns = map[filter.Attr]string{
 		{Name: "id"}:                        "u.id",
+		{Name: "externalId"}:                "u.external_id",
 		{Name: "userName"}:                  "u.user_name",
 		{Name: "active"}:                    "u.active",
 		{Name: "name", Sub: "familyName"}:   "u.family_name",
@@ -143,6 +144,8 @@ func Example_sql() {
 	users := scim.Users(nil)
 	for _, s := range []string{
 		`USERNAME eq "BJensen"`,
+		`externalId eq "701984"`,
+		`emails.type ne "work"`,
 		`emails[type eq "work" and value co "100%"]`,
 		`meta.lastModified gt "2011-05-13T04:42:34Z" and not (active eq false)`,
 		`urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department pr or name.familyName ne "O'Malley"`,
@@ -170,6 +173,10 @@ func Example_sql() {
 	// Output:
 	// lower(u.user_name) = $1
 	//   bjensen
+	// u.external_id = $1
+	//   701984
+	// (NOT coalesce(EXISTS (SELECT 1 FROM user_email v WHERE v.user_id = u.id), false) OR EXISTS (SELECT 1 FROM user_email v WHERE v.user_id = u.id AND lower(v.type) IS DISTINCT FROM $1))
+	//   work
 	// EXISTS (SELECT 1 FROM user_email v WHERE v.user_id = u.id AND (lower(v.type) = $1 AND v.address ILIKE $2))
 	//   work
 	//   %100\%%

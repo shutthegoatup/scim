@@ -42,13 +42,15 @@ func NewResource(v any) (Resource, error) {
 
 // Decode stores the resource in v, a pointer to a struct such as [User]. Attributes that v
 // has no field for are left out.
-func (r Resource) Decode(v any) error {
-	b, err := json.Marshal(r)
+func (r Resource) Decode(v any) error { return decode(r, v) }
+
+func decode(from, to any) error {
+	b, err := json.Marshal(from)
 	if err == nil {
-		err = json.Unmarshal(b, v)
+		err = json.Unmarshal(b, to)
 	}
 	if err != nil {
-		return fmt.Errorf("scim: decoding into %T: %w", v, err)
+		return fmt.Errorf("scim: decoding into %T: %w", to, err)
 	}
 	return nil
 }
@@ -59,7 +61,8 @@ func (r Resource) ID() string {
 	return id
 }
 
-// Equal reports whether two resources have the same attributes with the same values.
+// Equal reports whether two resources have the same attributes with the same values. An
+// attribute that is nil or an empty list or object is the same as one that is not there.
 func (r Resource) Equal(other Resource) bool {
 	a, errA := normalize(r)
 	b, errB := normalize(other)
@@ -71,6 +74,15 @@ func (r Resource) version() string {
 	meta, _ := r["meta"].(map[string]any)
 	v, _ := meta["version"].(string)
 	return v
+}
+
+// metaVersion returns meta.version of a resource as a store returned it.
+func (r Resource) metaVersion() string {
+	meta, err := normalize(Resource{"meta": r["meta"]})
+	if err != nil {
+		return ""
+	}
+	return meta.version()
 }
 
 // decodeJSON decodes to the types a Resource holds, refusing duplicate names and invalid
@@ -103,21 +115,44 @@ func parseNumber(s string) (any, error) {
 	return f, nil
 }
 
-// normalize returns r with only the types that Resource documents. It copies the objects
-// and lists on the way, so the caller may change the top levels of what it returns.
+// normalize returns r with only the types and values that Resource documents. What it returns
+// may share objects and lists with r.
 func normalize(r Resource) (Resource, error) {
 	v, err := normalizeValue(map[string]any(r))
 	if err != nil {
 		return nil, fmt.Errorf("scim: resource %q: %w", r.ID(), err)
 	}
-	m, _ := v.(map[string]any)
-	return m, nil
+	if m, ok := v.(map[string]any); ok {
+		return m, nil
+	}
+	return Resource{}, nil
 }
 
-func normalizeValue(v any) (any, error) {
+// isNormal reports whether normalizeValue would return v as it is. Most stores return most of
+// a resource so, and a group's members are many to copy.
+func isNormal(v any) bool {
 	switch v := v.(type) {
-	case nil, string, bool, int64, float64:
+	case string, bool, int64, float64:
+		return true
+	case map[string]any:
+		for _, e := range v {
+			if !isNormal(e) {
+				return false
+			}
+		}
+		return len(v) > 0
+	case []any:
+		return len(v) > 0 && !slices.ContainsFunc(v, func(e any) bool { return !isNormal(e) })
+	}
+	return false
+}
+
+// normalizeValue returns nil for nil and for an empty object or list.
+func normalizeValue(v any) (any, error) {
+	if v == nil || isNormal(v) {
 		return v, nil
+	}
+	switch v := v.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for k, e := range v {
@@ -128,6 +163,9 @@ func normalizeValue(v any) (any, error) {
 			if n != nil {
 				out[k] = n
 			}
+		}
+		if len(out) == 0 {
+			return nil, nil
 		}
 		return out, nil
 	case []any:
@@ -141,6 +179,9 @@ func normalizeValue(v any) (any, error) {
 				out = append(out, n)
 			}
 		}
+		if len(out) == 0 {
+			return nil, nil
+		}
 		return out, nil
 	}
 	b, err := json.Marshal(v)
@@ -148,7 +189,7 @@ func normalizeValue(v any) (any, error) {
 		return nil, err
 	}
 	n, err := decodeJSON(b)
-	if err != nil || n == nil {
+	if err != nil {
 		return nil, err
 	}
 	// What json.Marshal made of v holds only the types above, but may hold nulls.

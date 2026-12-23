@@ -1,7 +1,9 @@
 package scim_test
 
 import (
+	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -10,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/shutthegoatup/scim"
+	"github.com/shutthegoatup/scim/filter"
 	"github.com/shutthegoatup/scim/scimtest"
 )
 
@@ -119,6 +122,66 @@ func ExampleExtension() {
 	// Output:
 	// 201 bjensen 42 red
 	// {"detail":"The attribute urn:example:params:scim:schemas:extension:badge:2.0:User:number is of type integer","schemas":["urn:ietf:params:scim:api:messages:2.0:Error"],"scimType":"invalidValue","status":"400"}
+}
+
+// groupTable stands for a host's tables of groups and their members.
+type groupTable struct {
+	scimtest.Store // for all but Patch
+}
+
+// Patch changes a group without loading its members, in one transaction that the printing
+// stands for. What it does not know it leaves to Update. This host keeps no versions.
+func (g *groupTable) Patch(_ context.Context, id string, ops []scim.Operation, match scim.IfMatch, _ scim.Selection) (scim.Resource, error) {
+	if err := match.Check(""); err != nil {
+		return nil, err
+	}
+	var statements []string
+	for _, op := range ops {
+		if op.Path.Attr != (filter.Attr{Name: "members"}) {
+			return nil, errors.ErrUnsupported
+		}
+		ids, listed := filter.AnyOf(op.Path.Filter, "value")
+		switch {
+		case op.Op == scim.Add && op.Path.Filter == nil:
+			var members []scim.Member
+			if err := op.Decode(&members); err != nil {
+				return nil, err
+			}
+			for _, m := range members {
+				statements = append(statements, "INSERT INTO group_member VALUES ("+id+", "+m.Value+") ON CONFLICT DO NOTHING")
+			}
+		case op.Op == scim.Remove && listed:
+			statements = append(statements, "DELETE FROM group_member WHERE group_id = "+id+" AND user_id = ANY ("+strings.Join(ids, ", ")+")")
+		default:
+			return nil, errors.ErrUnsupported
+		}
+	}
+	fmt.Println(strings.Join(statements, "\n"))
+	return nil, nil
+}
+
+// A store for groups with many members implements Patcher for the changes that providers
+// make most.
+func ExamplePatcher() {
+	h, err := scim.NewHandler(scim.Config{ResourceTypes: []scim.ResourceType{scim.Groups(&groupTable{})}})
+	if err != nil {
+		log.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("PATCH", "/Groups/7", strings.NewReader(`{
+		"schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+		"Operations": [
+			{"op": "Add", "path": "members", "value": [{"value": "1"}, {"value": "2"}]},
+			{"op": "Remove", "path": "members", "value": [{"value": "3"}]},
+			{"op": "remove", "path": "members[value eq \"4\"]"}
+		]
+	}`)))
+	fmt.Println(w.Code)
+	// Output:
+	// INSERT INTO group_member VALUES (7, 1) ON CONFLICT DO NOTHING
+	// INSERT INTO group_member VALUES (7, 2) ON CONFLICT DO NOTHING
+	// DELETE FROM group_member WHERE group_id = 7 AND user_id = ANY (3, 4)
+	// 204
 }
 
 func decode(r io.Reader, v any) error {

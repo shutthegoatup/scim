@@ -194,7 +194,7 @@ func TestBulk(t *testing.T) {
 
 // TestBulkPatch204 has a store that does not return the resource it patched.
 func TestBulkPatch204(t *testing.T) {
-	h := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{scim.Groups(&patcher{Store: newStore()})}})
+	h := newHandler(t, scim.Config{MaxBulkOperations: 10, ResourceTypes: []scim.ResourceType{scim.Groups(&patcher{Store: newStore()})}})
 	path := create(t, h, "/Groups", `{"displayName": "G"}`)
 	ops := sendBulk(t, h, `{"Operations": [{"method": "PATCH", "path": "`+path+`", "data": {"Operations": [{"op": "add", "path": "members", "value": "1"}]}}]}`)
 	if want := (map[string]any{"method": "PATCH", "status": "204", "location": "http://example.com" + path}); !reflect.DeepEqual(ops[0], want) {

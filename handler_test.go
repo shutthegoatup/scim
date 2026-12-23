@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -34,7 +35,7 @@ func TestCreate(t *testing.T) {
 		{"duplicates in a list", `{"label": "A", "tags": ["a", "b", "A"], "parts": [{"value": "x", "type": "1"}, {"value": "x", "type": "1", "primary": true}]}`,
 			`{"label": "A", "tags": ["a", "b"], "parts": [{"value": "x", "type": "1", "primary": true}]}`},
 		{"one value for a list", `{"label": "A", "tags": "a", "parts": {"value": "x"}}`, `{"label": "A", "tags": ["a"], "parts": [{"value": "x"}]}`},
-		{"values without details", `{"label": "A", "parts": ["x", null, "", {}]}`, `{"label": "A", "parts": [{"value": "x"}]}`},
+		{"a list of nothing", `{"label": "A", "tags": null, "parts": [{"value": "x", "type": null, "shoeSize": 9}]}`, `{"label": "A", "parts": [{"value": "x"}]}`},
 		{"empty containers", `{"label": "A", "tags": [], "parts": [], "size": {}, "urn:example:2.0:Color": {}}`, `{"label": "A"}`},
 		{"whole number as a fraction", `{"label": "A", "count": 1e2, "weight": 2}`, `{"label": "A", "count": 100, "weight": 2}`},
 		{"schemas are the server's", `{"schemas": ["x"], "label": "A", "urn:example:2.0:Color": {"name": "red"}}`,
@@ -305,7 +306,7 @@ func TestQuery(t *testing.T) {
 		{"startIndex=0", 1, 10, filter.Attr{}, false},
 		{"startIndex=-5&count=-1", 1, 0, filter.Attr{}, false},
 		{"count=11", 1, 10, filter.Attr{}, false},
-		{"startIndex=9223372036854775807", 2147483647, 10, filter.Attr{}, false},
+		{"startIndex=9223372036854775807", math.MaxInt, 10, filter.Attr{}, false},
 		{"sortBy=LABEL", 1, 10, filter.Attr{Name: "label"}, false},
 		{"sortBy=parts&sortOrder=Descending", 1, 10, filter.Attr{Name: "parts", Sub: "value"}, true},
 		{"sortBy=" + colorURN + ":shade&sortOrder=ascending", 1, 10, filter.Attr{Schema: colorURN, Name: "shade"}, false},
@@ -327,10 +328,11 @@ func TestQuery(t *testing.T) {
 	for _, sortBy := range []string{"shoeSize", "secret", "size", "a b", colorURN, "meta.location", `parts[type eq "a"]`} {
 		refuse(t, h, 400, "invalidPath", "GET", "/Widgets?sortBy="+url.QueryEscape(sortBy), "")
 	}
-	for _, body := range []string{`{"count": "1"}`, `{"startIndex": 1.5}`, `{"filter": 1}`, `{"attributes": "label"}`, `{"attributes": [1]}`, `{"excludedAttributes": ["a b"]}`} {
+	for _, body := range []string{`{"count": "1"}`, `{"startIndex": 1.5}`, `{"attributes": "label"}`, `{"attributes": [1]}`, `{"excludedAttributes": ["a b"]}`} {
 		refuse(t, h, 400, "invalidValue", "POST", "/Widgets/.search", body)
 	}
 	refuse(t, h, 400, "invalidSyntax", "POST", "/Widgets/.search", `[]`)
+	refuse(t, h, 400, "invalidFilter", "POST", "/Widgets/.search", `{"filter": 1}`)
 
 	t.Run("sorting off", func(t *testing.T) {
 		h := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{w}})
@@ -478,7 +480,7 @@ type failing struct {
 	err      error
 }
 
-func (f failing) Create(context.Context, scim.Resource) (scim.Resource, error) {
+func (f failing) Create(context.Context, scim.Resource, scim.Selection) (scim.Resource, error) {
 	return f.resource, f.err
 }
 
@@ -490,7 +492,7 @@ func (f failing) List(context.Context, scim.Query) (scim.Page, error) {
 	return scim.Page{Resources: []scim.Resource{f.resource}, Total: 1}, f.err
 }
 
-func (f failing) Update(_ context.Context, _ string, apply func(scim.Resource) (scim.Resource, error)) (scim.Resource, error) {
+func (f failing) Update(_ context.Context, _ string, _ scim.Selection, apply func(scim.Resource) (scim.Resource, error)) (scim.Resource, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -615,7 +617,7 @@ func TestErrorString(t *testing.T) {
 func TestTenants(t *testing.T) {
 	type key struct{}
 	stores := map[string]*scimtest.Store{"a": {}, "b": {}}
-	h := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{scim.Users(tenantStore{func(ctx context.Context) scim.Store {
+	h := newHandler(t, scim.Config{MaxBulkOperations: 10, ResourceTypes: []scim.ResourceType{scim.Users(tenantStore{func(ctx context.Context) scim.Store {
 		return stores[ctx.Value(key{}).(string)]
 	}})}})
 	tenant := func(name string) http.Handler {
@@ -637,8 +639,8 @@ type tenantStore struct {
 	of func(context.Context) scim.Store
 }
 
-func (s tenantStore) Create(ctx context.Context, r scim.Resource) (scim.Resource, error) {
-	return s.of(ctx).Create(ctx, r)
+func (s tenantStore) Create(ctx context.Context, r scim.Resource, sel scim.Selection) (scim.Resource, error) {
+	return s.of(ctx).Create(ctx, r, sel)
 }
 
 func (s tenantStore) Get(ctx context.Context, id string, sel scim.Selection) (scim.Resource, error) {
@@ -649,8 +651,8 @@ func (s tenantStore) List(ctx context.Context, q scim.Query) (scim.Page, error) 
 	return s.of(ctx).List(ctx, q)
 }
 
-func (s tenantStore) Update(ctx context.Context, id string, apply func(scim.Resource) (scim.Resource, error)) (scim.Resource, error) {
-	return s.of(ctx).Update(ctx, id, apply)
+func (s tenantStore) Update(ctx context.Context, id string, sel scim.Selection, apply func(scim.Resource) (scim.Resource, error)) (scim.Resource, error) {
+	return s.of(ctx).Update(ctx, id, sel, apply)
 }
 
 func (s tenantStore) Delete(ctx context.Context, id string, match scim.IfMatch) error {

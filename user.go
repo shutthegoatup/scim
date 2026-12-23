@@ -91,7 +91,7 @@ func EnterpriseUserSchema() Schema {
 		{Name: "department", Description: "The name of a department."},
 		{Name: "manager", Type: Complex, Description: "The user's manager.", SubAttributes: []Attribute{
 			{Name: "value", CaseExact: true, Description: "The id of the manager's User."},
-			{Name: "$ref", Type: Reference, ReferenceTypes: []string{"User"}, Description: "The URL of the manager's User."},
+			{Name: "$ref", Type: Reference, ReferenceTypes: []string{"User"}, Mutability: ReadOnly, Description: "The URL of the manager's User."},
 			{Name: "displayName", Mutability: ReadOnly, Description: "The manager's displayName."},
 		}},
 	}}
@@ -127,6 +127,8 @@ type User struct {
 	Locale            string `json:"locale,omitempty"`
 	Timezone          string `json:"timezone,omitempty"`
 	// Active is nil if the client did not say. Most hosts take that for true in a new user.
+	// Never take it for true in an update, which could let someone back in: there it is nil
+	// only if the store returned a user without it.
 	Active           *bool      `json:"active,omitempty"`
 	Password         string     `json:"password,omitempty"`
 	Emails           []Value    `json:"emails,omitempty"`
@@ -157,7 +159,8 @@ type Value struct {
 	Value   string `json:"value,omitempty"`
 	Display string `json:"display,omitempty"`
 	Type    string `json:"type,omitempty"`
-	Primary bool   `json:"primary,omitzero"`
+	// Primary is nil if the client did not say, which means the same as false.
+	Primary *bool `json:"primary,omitempty"`
 }
 
 // Address is a postal address of a [User].
@@ -169,10 +172,10 @@ type Address struct {
 	PostalCode    string `json:"postalCode,omitempty"`
 	Country       string `json:"country,omitempty"`
 	Type          string `json:"type,omitempty"`
-	Primary       bool   `json:"primary,omitzero"`
+	Primary       *bool  `json:"primary,omitempty"`
 }
 
-// GroupRef is a group that a [User] is in.
+// GroupRef is a group that a [User] is in. The handler fills in Ref.
 type GroupRef struct {
 	Value   string `json:"value,omitempty"`
 	Ref     string `json:"$ref,omitempty"`
@@ -190,7 +193,8 @@ type EnterpriseUser struct {
 	Manager        Manager `json:"manager,omitzero"`
 }
 
-// Manager is the manager of an [EnterpriseUser]. Value is the id of the manager's User.
+// Manager is the manager of an [EnterpriseUser]. Value is the id of the manager's User. The
+// handler fills in Ref.
 type Manager struct {
 	Value       string `json:"value,omitempty"`
 	Ref         string `json:"$ref,omitempty"`

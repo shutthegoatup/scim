@@ -3,52 +3,76 @@ package filter
 import (
 	"cmp"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 )
 
-// Match reports whether a resource matches a filter. The filter must name attributes as the
-// resource does, with an extension's attributes under its URN and no URN for the others, as
-// the filters that package scim hands to a store do. The resource must hold the types that
-// package scim uses: see scim.Resource.
+// Matcher returns a function that reports whether a resource matches a filter, for stores that
+// have no query language of their own. A nil filter matches every resource, as in a query.
+//
+// The filter must name attributes as the resource does, with an extension's attributes under
+// its URN and no URN for the others, as the filters that package scim hands to a store do. The
+// resource must hold the types that package scim uses: see scim.Resource.
 //
 // An attribute without a value matches only "ne", and "eq null". A multi-valued attribute
 // matches when any of its values does. Values of another type than the filter's do not match.
-func Match(e Expr, resource map[string]any) bool {
+func Matcher(e Expr) func(resource map[string]any) bool {
 	switch e := e.(type) {
+	case nil:
+		return func(map[string]any) bool { return true }
 	case And:
-		for _, t := range e {
-			if !Match(t, resource) {
-				return false
-			}
+		terms := matchers(e)
+		return func(r map[string]any) bool {
+			return !slices.ContainsFunc(terms, func(match func(map[string]any) bool) bool { return !match(r) })
 		}
-		return true
 	case Or:
-		for _, t := range e {
-			if Match(t, resource) {
-				return true
-			}
+		terms := matchers(e)
+		return func(r map[string]any) bool {
+			return slices.ContainsFunc(terms, func(match func(map[string]any) bool) bool { return match(r) })
 		}
-		return false
 	case Not:
-		return !Match(e.Expr, resource)
+		match := Matcher(e.Expr)
+		return func(r map[string]any) bool { return !match(r) }
 	case Present:
-		return present(lookup(e.Attr, resource))
+		return func(r map[string]any) bool { return present(lookup(e.Attr, r)) }
 	case Compare:
-		return e.matchAny(lookup(e.Attr, resource))
+		// Once here, and not for each resource.
+		switch v := e.Value.(type) {
+		case string:
+			if !e.CaseExact {
+				e.Value = strings.ToLower(v)
+			}
+		case json.Number:
+			n, err := number(v)
+			if err != nil {
+				return func(map[string]any) bool { return false }
+			}
+			e.Value = n
+		}
+		return func(r map[string]any) bool { return e.matchAny(lookup(e.Attr, r)) }
 	case ValuePath:
-		values, _ := lookup(e.Attr, resource).([]any)
-		for _, v := range values {
-			m, ok := v.(map[string]any)
-			if !ok {
-				m = map[string]any{"value": v}
-			}
-			if Match(e.Filter, m) {
-				return true
-			}
+		match := Matcher(e.Filter)
+		return func(r map[string]any) bool {
+			values, _ := lookup(e.Attr, r).([]any)
+			return slices.ContainsFunc(values, func(v any) bool {
+				m, ok := v.(map[string]any)
+				if !ok {
+					m = map[string]any{"value": v}
+				}
+				return match(m)
+			})
 		}
 	}
-	return false
+	return func(map[string]any) bool { return false }
+}
+
+func matchers(terms []Expr) []func(map[string]any) bool {
+	out := make([]func(map[string]any) bool, len(terms))
+	for i, t := range terms {
+		out[i] = Matcher(t)
+	}
+	return out
 }
 
 func lookup(a Attr, resource map[string]any) any {
@@ -90,18 +114,15 @@ func present(v any) bool {
 
 func (c Compare) matchAny(v any) bool {
 	values, multi := v.([]any)
-	if !multi {
+	switch {
+	case !multi:
 		return c.match(v)
+	case len(values) == 0:
+		return c.match(nil)
+	case c.Value == nil:
+		return c.Op == NotEqual
 	}
-	if c.Value == nil {
-		return present(v) == (c.Op == NotEqual)
-	}
-	for _, v := range values {
-		if c.match(v) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(values, c.match)
 }
 
 func (c Compare) match(v any) bool {
@@ -119,9 +140,6 @@ func (c Compare) match(v any) bool {
 		s, _ := v.(string)
 		got, err := time.Parse(time.RFC3339, s)
 		return err == nil && c.ordered(got.Compare(want))
-	case json.Number:
-		n, err := number(want)
-		return err == nil && Compare{Op: c.Op, Value: n}.match(v)
 	case int64:
 		if got, ok := v.(int64); ok {
 			return c.ordered(cmp.Compare(got, want))
@@ -147,7 +165,7 @@ func number(n json.Number) (any, error) {
 
 func (c Compare) matchString(got, want string) bool {
 	if !c.CaseExact {
-		got, want = strings.ToLower(got), strings.ToLower(want)
+		got = strings.ToLower(got) // want is in lower case already
 	}
 	switch c.Op {
 	case Contains:

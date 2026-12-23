@@ -52,15 +52,23 @@ func (t target) name() filter.Attr {
 	return a
 }
 
+// leaf returns the attribute or sub-attribute that the target is.
+func (t target) leaf() *Attribute {
+	if t.sub != nil {
+		return t.sub
+	}
+	return t.attr
+}
+
 // readOnly reports whether clients cannot change the target.
 func (t target) readOnly() bool {
 	return t.attr.Mutability == ReadOnly || t.sub != nil && t.sub.Mutability == ReadOnly
 }
 
 // searchable reports whether a store can filter and sort by the target. It does not have
-// the parts of meta that the handler adds.
+// what the handler adds: each $ref and parts of meta.
 func (t target) searchable() bool {
-	if t.attr.hidden() || t.sub != nil && t.sub.hidden() {
+	if t.attr.hidden() || t.sub != nil && (t.sub.hidden() || t.sub.Name == "$ref" && t.sub.Mutability == ReadOnly) {
 		return false
 	}
 	return t.sub == nil || t.urn != "" || t.attr.Name != "meta" || t.sub.Name != "resourceType" && t.sub.Name != "location"
@@ -247,10 +255,7 @@ func checkCompare(c filter.Compare, t target) (filter.Expr, error) {
 			return nil, badRequest(TypeInvalidFilter, "The attribute %s is complex: name one of its sub-attributes", c.Attr)
 		}
 	}
-	a := t.attr
-	if t.sub != nil {
-		a = t.sub
-	}
+	a := t.leaf()
 	value, ok := filterValue(a, c.Value)
 	if !ok {
 		return nil, badRequest(TypeInvalidFilter, "The attribute %s is of type %s and cannot be compared with that value", c.Attr, a.kind())
@@ -263,12 +268,17 @@ func checkCompare(c filter.Compare, t target) (filter.Expr, error) {
 	c.CaseExact = text && a.caseExact()
 	if t.attr.MultiValued && t.sub != nil {
 		c.Attr = filter.Attr{Name: t.sub.Name}
-		return filter.ValuePath{Attr: filter.Attr{Schema: t.urn, Name: t.attr.Name}, Filter: c}, nil
+		path := filter.ValuePath{Attr: filter.Attr{Schema: t.urn, Name: t.attr.Name}, Filter: c}
+		if c.Op == filter.NotEqual {
+			// Without any values it is not equal either, as for a single value.
+			return filter.Or{filter.Not{Expr: filter.Present{Attr: path.Attr}}, path}, nil
+		}
+		return path, nil
 	}
 	return c, nil
 }
 
-func supports(t Type, op filter.Op) bool {
+func supports(t DataType, op filter.Op) bool {
 	switch op {
 	case filter.Equal, filter.NotEqual:
 		return true

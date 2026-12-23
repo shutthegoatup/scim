@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/shutthegoatup/scim/filter"
 )
 
 const bulkIDPrefix = "bulkId:"
@@ -35,7 +37,9 @@ const (
 type bulkRequest struct {
 	h    *handler
 	base string
-	ops  []*bulkOperation
+	// budget is one for all the operations.
+	budget *budget
+	ops    []*bulkOperation
 	// creates has the operation that creates each bulkId, and ids the id it was given.
 	creates map[string]*bulkOperation
 	ids     map[string]string
@@ -45,19 +49,22 @@ type bulkRequest struct {
 }
 
 func (h *handler) bulk(w http.ResponseWriter, r *http.Request) error {
-	if h.MaxBulkOperations < 0 {
+	if h.MaxBulkOperations == 0 {
 		return notImplemented("Bulk requests are not supported")
 	}
 	body, err := readJSON(r)
 	if err != nil {
 		return err
 	}
-	b := &bulkRequest{h: h, base: h.baseURL(r), creates: map[string]*bulkOperation{}, ids: map[string]string{}}
+	b := &bulkRequest{h: h, base: h.baseURL(r), budget: newBudget(), creates: map[string]*bulkOperation{}, ids: map[string]string{}}
 	if err := b.read(body); err != nil {
 		return err
 	}
 	for _, op := range b.ops {
-		if b.stopped() || r.Context().Err() != nil {
+		if err := r.Context().Err(); err != nil {
+			return err
+		}
+		if b.stopped() {
 			break
 		}
 		b.run(r.Context(), op)
@@ -68,11 +75,10 @@ func (h *handler) bulk(w http.ResponseWriter, r *http.Request) error {
 			responses = append(responses, op.response)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	return writeJSON(w, http.StatusOK, map[string]any{
 		"schemas":    []any{"urn:ietf:params:scim:api:messages:2.0:BulkResponse"},
 		"Operations": responses,
 	})
-	return nil
 }
 
 func (b *bulkRequest) read(body any) error {
@@ -118,7 +124,7 @@ func (b *bulkRequest) read(body any) error {
 		}
 	}
 	for _, op := range b.ops {
-		op.data = replaceStrings(op.data, func(s string) string {
+		op.replaceData(func(s string) string {
 			if ref, ok := strings.CutPrefix(s, bulkIDPrefix); ok {
 				op.refs = append(op.refs, ref)
 			}
@@ -164,15 +170,15 @@ func (b *bulkRequest) run(ctx context.Context, op *bulkOperation) {
 		}
 	}
 	if err != nil {
-		e := b.h.clientError(ctx, err)
+		e := b.h.clientError(ctx, op.method, op.path, err)
 		op.state = failed
 		op.response["status"], op.response["response"] = strconv.Itoa(e.Status), e.message()
 		b.errors++
 		return
 	}
 	op.state = succeeded
-	if meta, _ := res.resource["meta"].(map[string]any); meta["version"] != nil {
-		op.response["version"] = meta["version"]
+	if res.version != "" {
+		op.response["version"] = res.version
 	}
 	if op.method == http.MethodPost && op.bulkID != "" {
 		b.ids[op.bulkID] = res.id
@@ -193,13 +199,20 @@ func (b *bulkRequest) resolveAndDo(ctx context.Context, op *bulkOperation) (resu
 			return result{}, &Error{Status: http.StatusConflict, Detail: fmt.Sprintf("The resource with the bulkId %q was not created", ref)}
 		}
 	}
-	data := replaceStrings(op.data, b.resolve)
+	op.replaceData(b.resolve)
 
 	t, id, ok := b.target(op)
 	if !ok {
-		return result{}, &Error{Status: http.StatusNotFound, Detail: "There is no endpoint " + op.path}
+		return result{}, noEndpoint(op.path)
 	}
-	c := change{resourceType: t, base: b.base, id: id, body: data, match: IfMatch{op.version}, selection: Selection{resourceType: t}}
+	if _, err := checkID(id); err != nil {
+		return result{}, err
+	}
+	c := change{
+		resourceType: t, base: b.base, id: id, body: op.data, match: IfMatch{op.version}, budget: b.budget, brief: true,
+		// A response has the location and version of the resource, and not the rest.
+		selection: Selection{resourceType: t, only: []filter.Path{{Attr: filter.Attr{Name: "meta"}}}},
+	}
 	if (op.method == http.MethodPost) != (id == "") {
 		return result{}, badRequest(TypeInvalidValue, "The path %s does not suit the method %s", op.path, op.method)
 	}
@@ -253,7 +266,36 @@ func splitPath(path string) (endpoint, id string, ok bool) {
 	return "/" + name, id, err == nil
 }
 
-// replaceStrings returns v with every string in it, but for the keys, replaced.
+// replaceData replaces the strings in the operation's data, and those in the filters of a
+// PATCH operation's paths. It leaves the keys of objects alone unless they are such paths.
+func (op *bulkOperation) replaceData(f func(string) string) {
+	op.data = replaceStrings(op.data, f)
+	m, _ := op.data.(map[string]any)
+	v, _ := member(m, "Operations")
+	list, _ := v.([]any)
+	if op.method != http.MethodPatch {
+		return
+	}
+	for _, v := range list {
+		m, _ := v.(map[string]any)
+		for name, v := range m {
+			switch path, isString := v.(string); {
+			case isString && strings.EqualFold(name, "path"):
+				m[name] = replaceInPath(path, f)
+			case strings.EqualFold(name, "value"):
+				value, _ := v.(map[string]any)
+				for _, key := range sortedKeys(value) {
+					if path := replaceInPath(key, f); path != key {
+						value[path] = value[key]
+						delete(value, key)
+					}
+				}
+			}
+		}
+	}
+}
+
+// replaceStrings returns a copy of v with every string in it, but for the keys, replaced.
 func replaceStrings(v any, f func(string) string) any {
 	switch v := v.(type) {
 	case string:
@@ -272,4 +314,47 @@ func replaceStrings(v any, f func(string) string) any {
 		return out
 	}
 	return v
+}
+
+// replaceInPath replaces the values in a path's filter. It returns a path that it leaves alone,
+// or that is malformed, as it was.
+func replaceInPath(path string, f func(string) string) string {
+	p, err := filter.ParsePath(path)
+	if err != nil || p.Filter == nil {
+		return path
+	}
+	changed := false
+	p.Filter = replaceInFilter(p.Filter, func(s string) string {
+		out := f(s)
+		changed = changed || out != s
+		return out
+	})
+	if !changed {
+		return path
+	}
+	return p.String()
+}
+
+func replaceInFilter(e filter.Expr, f func(string) string) filter.Expr {
+	all := func(terms []filter.Expr) []filter.Expr {
+		out := make([]filter.Expr, len(terms))
+		for i, t := range terms {
+			out[i] = replaceInFilter(t, f)
+		}
+		return out
+	}
+	switch e := e.(type) {
+	case filter.And:
+		return filter.And(all(e))
+	case filter.Or:
+		return filter.Or(all(e))
+	case filter.Not:
+		return filter.Not{Expr: replaceInFilter(e.Expr, f)}
+	case filter.Compare:
+		if s, ok := e.Value.(string); ok {
+			e.Value = f(s)
+		}
+		return e
+	}
+	return e
 }

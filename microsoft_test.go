@@ -18,7 +18,7 @@ import (
 
 func newServer(t testing.TB) http.Handler {
 	t.Helper()
-	return newHandler(t, scim.Config{Sort: true, ETag: true, ResourceTypes: []scim.ResourceType{
+	return newHandler(t, scim.Config{Sort: true, ETag: true, MaxBulkOperations: 1000, ResourceTypes: []scim.ResourceType{
 		scim.Users(&scimtest.Store{Unique: "userName"}),
 		scim.Groups(&scimtest.Store{}),
 	}})

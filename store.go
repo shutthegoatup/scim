@@ -11,14 +11,20 @@ import (
 // Methods return a [*Error] to choose the response, such as [NotFound] for an id that does
 // not exist and [NotUnique] for a value that is taken. Resources they return hold the id and
 // everything else the store keeps, and meta with whichever of created, lastModified and
-// version it has. The handler adds the rest of meta and "schemas", and does not modify the
-// resources it is given.
+// version it has. They may leave out attributes that the [Selection] does not include, such as
+// a group's members, but never "id" and "meta".
+//
+// The handler adds "schemas", the rest of meta, and the $ref of members, groups and managers
+// to what it answers. A store need not return them, and is not given them. The handler does
+// not modify the resources that a store returns.
+//
+// Test a store through the handler, as clients use it: scimtest.Run does.
 type Store interface {
 	// Create stores a new resource and returns it as stored. The resource it is given has no
 	// id: the store assigns one, which must never be used for another resource.
-	Create(ctx context.Context, r Resource) (Resource, error)
+	Create(ctx context.Context, r Resource, sel Selection) (Resource, error)
 
-	// Get returns a resource. It may leave out attributes that sel does not include.
+	// Get returns a resource.
 	Get(ctx context.Context, id string, sel Selection) (Resource, error)
 
 	// List returns a page of the resources that match a query.
@@ -33,7 +39,9 @@ type Store interface {
 	// if the client set it. Apply does not modify current, and may be called again if the
 	// transaction must be retried. A result that is [Resource.Equal] to current need not be
 	// saved, and should not change meta.lastModified.
-	Update(ctx context.Context, id string, apply func(current Resource) (Resource, error)) (Resource, error)
+	//
+	// The selection is for what Update returns. Apply needs all of the current resource.
+	Update(ctx context.Context, id string, sel Selection, apply func(current Resource) (Resource, error)) (Resource, error)
 
 	// Delete removes a resource. If match.Check refuses the current resource's version, it
 	// changes nothing and returns that error. A store without versions passes "".
@@ -45,16 +53,16 @@ type Store interface {
 type Patcher interface {
 	Store
 
-	// Patch applies all of the operations, in order, or changes nothing and returns an error.
-	// It checks match as Delete does. It returns the resource as stored, or nil if that would
-	// cost too much: the client is then answered 204 No Content, or, if it asked for certain
-	// attributes, with what Get returns.
+	// Patch applies all of the operations, of which there is at least one, in order, or
+	// changes nothing and returns an error. It checks match as Delete does. It returns the
+	// resource as stored, or nil if that would cost too much: the client is then answered 204
+	// No Content, or, if it asked for certain attributes, with what Get returns.
 	//
 	// If the operations include one that Patch does not handle, it changes nothing and
 	// returns an error that wraps [errors.ErrUnsupported]. The handler then calls Update.
 	//
 	// See [Operation] for what the handler has checked, and what is left to Patch.
-	Patch(ctx context.Context, id string, ops []Operation, match IfMatch) (Resource, error)
+	Patch(ctx context.Context, id string, ops []Operation, match IfMatch, sel Selection) (Resource, error)
 }
 
 // Query is a request for the resources that match a filter.
@@ -63,7 +71,8 @@ type Query struct {
 	//
 	//   - Attributes have the schema's letter case, and a URN only if they are an extension's.
 	//   - A condition on a multi-valued complex attribute is always a filter.ValuePath, also
-	//     when written emails.value eq "x" or emails co "x".
+	//     when written emails.value eq "x" or emails co "x". Since emails.value ne "x" matches
+	//     a resource without emails too, it becomes not (emails pr) or emails[value ne "x"].
 	//   - Values have the attribute's type: string, bool, int64, float64, or time.Time for a
 	//     DateTime. Comparisons with null have become filter.Present and filter.Not.
 	//   - Compare.CaseExact is set from the schema.

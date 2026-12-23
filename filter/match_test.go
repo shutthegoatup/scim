@@ -16,6 +16,7 @@ func TestMatch(t *testing.T) {
 		"name":     map[string]any{"familyName": "Jensen"},
 		"tags":     []any{"Red", "blue"},
 		"meta":     map[string]any{"created": "2015-10-10T14:38:21-07:00"},
+		"none":     []any{},
 		"emails": []any{
 			map[string]any{"type": "work", "value": "b@example.com"},
 			map[string]any{"type": "home", "value": "b@home.example", "primary": true},
@@ -116,6 +117,8 @@ func TestMatch(t *testing.T) {
 		{filter: `emails[primary ne true]`, want: true},
 		{filter: `ims[type eq "work"]`, want: false},
 		{filter: `ims[type ne "work"]`, want: false},
+		{filter: `ims.type ne "work"`, want: true},
+		{expr: Compare{Attr: Attr{Name: "none"}, Op: NotEqual, Value: "x"}, want: true},
 
 		{filter: `active eq true and age eq 42`, want: true},
 		{filter: `active eq true and age eq 1`, want: false},
@@ -133,12 +136,12 @@ func TestMatch(t *testing.T) {
 				continue
 			}
 		}
-		if got := Match(e, resource); got != tc.want {
+		if got := Matcher(e)(resource); got != tc.want {
 			t.Errorf("%s: got %v, want %v", e, got, tc.want)
 		}
 	}
-	if Match(nil, resource) {
-		t.Error("a nil filter matched")
+	if !Matcher(nil)(resource) {
+		t.Error("a nil filter, which is none, did not match")
 	}
 }
 

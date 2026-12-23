@@ -28,7 +28,7 @@ type Store struct {
 var _ scim.Store = (*Store)(nil)
 
 // Create implements [scim.Store].
-func (s *Store) Create(_ context.Context, r scim.Resource) (scim.Resource, error) {
+func (s *Store) Create(_ context.Context, r scim.Resource, _ scim.Selection) (scim.Resource, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.checkUnique(r, -1); err != nil {
@@ -57,8 +57,9 @@ func (s *Store) List(_ context.Context, q scim.Query) (scim.Page, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	var found []scim.Resource
+	matches := filter.Matcher(q.Filter)
 	for _, r := range s.resources {
-		if q.Filter == nil || filter.Match(q.Filter, r) {
+		if matches(r) {
 			found = append(found, visible(r))
 		}
 	}
@@ -77,7 +78,7 @@ func (s *Store) List(_ context.Context, q scim.Query) (scim.Page, error) {
 }
 
 // Update implements [scim.Store].
-func (s *Store) Update(_ context.Context, id string, apply func(scim.Resource) (scim.Resource, error)) (scim.Resource, error) {
+func (s *Store) Update(_ context.Context, id string, _ scim.Selection, apply func(scim.Resource) (scim.Resource, error)) (scim.Resource, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	i, err := s.find(id)

@@ -21,7 +21,7 @@ func TestPatch(t *testing.T) {
 				{"type": "work", "streetAddress": "100 Universal City Plaza", "locality": "Hollywood", "primary": false},
 				{"type": "home", "streetAddress": "456 Hollywood Blvd", "locality": "Hollywood", "primary": true}
 			],
-			"urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {"department": "Tours", "manager": {"value": "1", "$ref": "../Users/1"}}
+			"urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {"department": "Tours", "manager": {"value": "1"}}
 		}`
 		group = `{"displayName": "Tour Guides", "members": [
 			{"value": "2819c223", "display": "Babs Jensen", "type": "User"},
@@ -43,7 +43,7 @@ func TestPatch(t *testing.T) {
 	}{
 		// The examples of RFC 7644 §3.5.2.
 		{"RFC add member", group, `{"op": "add", "path": "members", "value": [{"display": "James Smith", "$ref": "https://example.com/v2/Users/08e1d05d", "value": "08e1d05d"}]}`,
-			`{"members": [{"value": "2819c223", "display": "Babs Jensen", "type": "User"}, {"value": "902c246b", "display": "Mandy Pepperidge"}, {"display": "James Smith", "$ref": "https://example.com/v2/Users/08e1d05d", "value": "08e1d05d"}]}`},
+			`{"members": [{"$ref": "http://example.com/Users/2819c223", "value": "2819c223", "display": "Babs Jensen", "type": "User"}, {"value": "902c246b", "display": "Mandy Pepperidge"}, {"display": "James Smith", "value": "08e1d05d"}]}`},
 		{"RFC add attributes", user, `{"op": "add", "value": {"emails": [{"value": "babs@example.org", "type": "other"}], "nickname": "Babs"}}`,
 			`{"nickName": "Babs", "emails": [{"value": "bjensen@example.com", "type": "work", "primary": true}, {"value": "babs@jensen.org", "type": "home"}, {"value": "babs@example.org", "type": "other"}]}`},
 		{"RFC remove member", group, `{"op": "remove", "path": "members[value eq \"2819c223\"]"}`,
@@ -79,14 +79,14 @@ func TestPatch(t *testing.T) {
 		{"remove sub-attribute", user, `{"op": "remove", "path": "name.givenName"}`, `{"name": {"familyName": "Jensen"}}`},
 		{"remove the last sub-attribute", user, `{"op": "remove", "path": "name.givenName"}, {"op": "remove", "path": "name.familyName"}`, `{"name": null}`},
 		{"replace with null sub-attribute", user, `{"op": "replace", "path": "name", "value": {"givenName": null, "middleName": "Jane"}}`, `{"name": {"familyName": "Jensen", "middleName": "Jane"}}`},
-		{"a new manager drops the old one's $ref", user, `{"op": "replace", "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:manager", "value": {"value": "2"}}`,
-			`{"urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {"department": "Tours", "manager": {"value": "2"}}}`},
-		{"the same manager keeps $ref", user, `{"op": "replace", "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:manager", "value": "1"}`, `{}`},
+		{"a new manager", user, `{"op": "replace", "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:manager", "value": {"value": "2"}}`,
+			`{"urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {"department": "Tours", "manager": {"value": "2", "$ref": "http://example.com/Users/2"}}}`},
+		{"the same manager", user, `{"op": "replace", "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:manager", "value": "1"}`, `{}`},
 		{"manager.displayName is ignored", user, `{"op": "replace", "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:manager", "value": {"displayName": "x"}}`, `{}`},
 
 		// Extensions.
 		{"replace extension keeps the rest", user, `{"op": "replace", "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User", "value": {"division": "Parks"}}`,
-			`{"urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {"department": "Tours", "division": "Parks", "manager": {"value": "1", "$ref": "../Users/1"}}}`},
+			`{"urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {"department": "Tours", "division": "Parks", "manager": {"value": "1", "$ref": "http://example.com/Users/1"}}}`},
 		{"remove extension", user, `{"op": "remove", "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"}`,
 			`{"urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": null, "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"]}`},
 		{"replace extension with null", user, `{"op": "replace", "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User", "value": null}`,
@@ -123,7 +123,7 @@ func TestPatch(t *testing.T) {
 		{"remove a value and its other details", group, `{"op": "remove", "path": "members", "value": [{"value": "2819c223", "display": "renamed since"}]}`, `{"members": [{"value": "902c246b", "display": "Mandy Pepperidge"}]}`},
 		{"ids are case-exact", group, `{"op": "remove", "path": "members[value eq \"2819C223\"]"}`, `{}`},
 		{"member's displayName", group, `{"op": "replace", "path": "members[value eq \"2819c223\"].displayName", "value": "Babs"}`,
-			`{"members": [{"value": "2819c223", "display": "Babs", "type": "User"}, {"value": "902c246b", "display": "Mandy Pepperidge"}]}`},
+			`{"members": [{"$ref": "http://example.com/Users/2819c223", "value": "2819c223", "display": "Babs", "type": "User"}, {"value": "902c246b", "display": "Mandy Pepperidge"}]}`},
 		{"add strings", widget, `{"op": "add", "path": "tags", "value": ["blue", "green"]}`, `{"tags": ["red", "Blue", "green"]}`},
 		{"remove a string by list", widget, `{"op": "remove", "path": "tags", "value": ["BLUE"]}`, `{"tags": ["red"]}`},
 		{"remove a string by filter", widget, `{"op": "remove", "path": "tags[value sw \"r\"]"}`, `{"tags": ["Blue"]}`},

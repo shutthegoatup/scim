@@ -19,7 +19,7 @@ func TestStoreSorts(t *testing.T) {
 		{"name": "A", "n": int64(10), "f": 0.25, "on": false, "tags": []any{"y"}, urn: map[string]any{"x": "1"},
 			"emails": []any{map[string]any{"value": "b"}}},
 	} {
-		if _, err := store.Create(t.Context(), r); err != nil {
+		if _, err := store.Create(t.Context(), r, scim.Selection{}); err != nil {
 			t.Fatal(err)
 		}
 	}

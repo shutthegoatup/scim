@@ -15,7 +15,7 @@ func (c *Config) check() error {
 	if len(c.ResourceTypes) == 0 {
 		return errors.New("no resource types")
 	}
-	if c.MaxBodySize < 0 || c.MaxResults < 0 || c.MaxPatchOperations < 0 {
+	if c.MaxBodySize < 0 || c.MaxResults < 0 || c.MaxPatchOperations < 0 || c.MaxBulkOperations < 0 {
 		return errors.New("a limit is negative")
 	}
 	names := map[string]bool{}

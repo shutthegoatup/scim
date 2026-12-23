@@ -19,7 +19,7 @@ type patcher struct {
 	err      error
 }
 
-func (p *patcher) Patch(_ context.Context, _ string, ops []scim.Operation, match scim.IfMatch) (scim.Resource, error) {
+func (p *patcher) Patch(_ context.Context, _ string, ops []scim.Operation, match scim.IfMatch, _ scim.Selection) (scim.Resource, error) {
 	p.ops, p.match = ops, match
 	return p.resource, p.err
 }
@@ -37,8 +37,14 @@ func TestPatcherOperations(t *testing.T) {
 			[]string{`add members`}, []any{[]any{map[string]any{"value": "a"}, map[string]any{"value": "b"}}}},
 		{"/Groups/1", `{"op": "remove", "path": "members", "value": [{"value": "a"}, {"value": "b"}]}`,
 			[]string{`remove members[value eq "a" or value eq "b"]`}, []any{nil}},
-		{"/Groups/1", `{"op": "remove", "path": "members", "value": {"type": "User", "display": "x"}}`,
-			[]string{`remove members[display eq "x" and type eq "User"]`}, []any{nil}},
+		{"/Users/1", `{"op": "remove", "path": "emails", "value": {"type": "work", "display": "x"}}`,
+			[]string{`remove emails[display eq "x" and type eq "work"]`}, []any{nil}},
+		{"/Users/1", `{"op": "remove", "path": "emails.value", "value": "x"}`, []string{`remove emails[value eq "x"]`}, []any{nil}},
+		{"/Users/1", `{"op": "remove", "path": "emails.display", "value": "x"}`, []string{`remove emails[display eq "x"].display`}, []any{nil}},
+		{"/Groups/1", `{"op": "add", "path": "members", "value": "a"}, {"op": "add", "path": "members", "value": ["b", "a"]}, {"op": "remove", "path": "members", "value": "c"},
+				{"op": "remove", "path": "members[value eq \"d\"]"}, {"op": "remove", "path": "members[type eq \"User\"]"}`,
+			[]string{`add members`, `remove members[value eq "c" or value eq "d"]`, `remove members[type eq "User"]`},
+			[]any{[]any{map[string]any{"value": "a"}, map[string]any{"value": "b"}}, nil, nil}},
 		{"/Groups/1", `{"op": "remove", "path": "members[value eq a]"}`,
 			[]string{`remove members[value eq "a"]`}, []any{nil}},
 		{"/Groups/1", `{"op": "replace", "path": "members", "value": []}, {"op": "add", "path": "members", "value": []}`,
@@ -75,10 +81,26 @@ func TestPatcherOperations(t *testing.T) {
 		t.Errorf("AnyOf gave %q, %v", ids, ok)
 	}
 
+	// What can be refused without the resource does not reach the store.
 	store.ops = nil
-	refuse(t, h, 400, "invalidPath", "PATCH", "/Groups/1", patchOps(`{"op": "remove", "path": "members"}, {"op": "add", "path": "x", "value": 1}`))
-	if store.ops != nil {
-		t.Error("Patch was called for a request with a mistake")
+	for _, tc := range [][3]string{
+		{"invalidPath", "/Groups/1", `{"op": "remove", "path": "members"}, {"op": "add", "path": "x", "value": 1}`},
+		{"mutability", "/Users/1", `{"op": "remove", "path": "password"}`},
+		{"mutability", "/Users/1", `{"op": "replace", "path": "password", "value": null}`},
+		{"mutability", "/Users/1", `{"op": "remove", "path": "active"}`},
+		{"mutability", "/Users/1", `{"op": "remove", "path": "userName"}`},
+		{"mutability", "/Groups/1", `{"op": "remove", "path": "members.value"}`},
+		{"mutability", "/Groups/1", `{"op": "remove", "path": "members[type eq \"User\"].value"}`},
+		{"invalidValue", "/Groups/1", `{"op": "replace", "path": "members[type eq \"User\"].value", "value": ""}`},
+		{"invalidValue", "/Groups/1", `{"op": "replace", "path": "members", "value": [{"display": "x"}]}`},
+		{"invalidValue", "/Groups/1", `{"op": "remove", "path": "members", "value": [{"display": "x"}]}`},
+		{"invalidValue", "/Groups/1", `{"op": "remove", "path": "members", "value": null}`},
+		{"invalidValue", "/Users/1", `{"op": "add", "path": "emails", "value": [{"value": "a", "primary": true}, {"value": "b", "primary": true}]}`},
+	} {
+		refuse(t, h, 400, tc[0], "PATCH", tc[1], patchOps(tc[2]))
+		if store.ops != nil {
+			t.Fatalf("Patch was called for %s", tc[2])
+		}
 	}
 }
 
