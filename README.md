@@ -167,26 +167,33 @@ On purpose:
 - A PATCH that *replaces* a sub-attribute of a value that does not exist creates the value, where
   RFC 7644 §3.5.2.3 wants `noTarget`: Entra depends on it. Filters on `value`, which name one certain
   value, and filters that are more than equality still get `noTarget`.
-- `remove` with a value list removes those values and not the whole attribute. Members are known by
-  their `value` alone. A value that is not in the list is no error, nor is any `remove` of what is not
-  there.
+- `remove` with a value list removes those values and not the whole attribute. An element's `value`
+  alone finds them, of every `type` and whatever else the element has. A value that is not in the list
+  is no error, nor is any `remove` of what is not there.
 - An element of a list that is null, empty, or has nothing the schema knows is refused, also in a
   `remove`, where one could otherwise select more than was meant or leave a list empty.
 - An attribute given twice in one object, under names that differ in letter case or form, is refused.
 - `active`, and any boolean attribute of a resource itself, always keeps a value once it has one,
   where RFC 7643 §2.5 lets a client unassign it. It cannot be null or removed, and a PUT without it
   leaves it as it was. A user whose `active` is unassigned could be taken for an active one.
-- A member's or address's `value` identifies it: adding a member who is there under another `type`
-  changes nothing. What the server says of a value in readOnly sub-attributes, such as a manager's
-  `displayName`, stays with it in a PUT and goes when the value changes.
+- A member's `value` alone identifies it: adding a member who is there under another `type` changes
+  nothing. An email address, phone number and the like is identified by its `value` and `type`: the
+  same address can be there for work and for home, and one without a `type` is the same as one with.
+- What the server says of a value in readOnly sub-attributes, such as a manager's `displayName`, stays
+  with it in a PUT and goes when the `value` changes. In a list they are found by `value` alone: two
+  with the same `value` both get those of the first, and values without one lose theirs.
 - Each `$ref` of a member, group or manager is the handler's to make and is ignored in requests. It
   is left out if the resource type cannot be told, as for a member without a `type` where both users
   and groups are served.
 - `If-Match` compares weakly, as the RFC's examples need, though HTTP does not.
   A malformed one matches nothing: 412.
 - PUT keeps an immutable attribute that the client left out.
+- A PUT without an extension removes it, also if an attribute in it is required, unless the extension
+  itself is, which is a 400. Its booleans, readOnly and immutable attributes stay, so that what is
+  left may lack the required one.
 - Unknown attributes in a resource are ignored, and so are those in the value of a PATCH without a
-  `path`. Unknown ones in a filter or path are errors.
+  `path`. Unknown ones in a filter or path are errors. A key with a filter, such as
+  `emails[type eq "work"].value`, means something in a PATCH only: in a POST or PUT it is ignored too.
 - Unknown names in `attributes` and `excludedAttributes` are ignored; the two may be given together; an
   empty `attributes` is as none. The `ETag` header is there whatever they say.
 - An empty `filter` is an error, as is more than one, and any `filter` on `/Schemas` or
@@ -200,14 +207,20 @@ On purpose:
 - `sortBy` is ignored if the stores do not sort. A `count` above the limit gives the limit, a negative
   one 0. A date and time needs a zone. Text cannot have the character NUL, which databases refuse.
 - PATCH operations are counted by attribute: one without a `path` counts once for each in its value.
-- A request whose filters and operations multiply with the size of a large resource is refused with
-  `tooMany`. Changes of members, listed or one by one, do not. A bulk request can change a group of
-  100,000 members about twenty times.
+- A request whose operations multiply with the size of a large resource is refused with `tooMany`,
+  before it changes anything. Adding members one by one counts as one operation, and so does removing
+  them, but only in a row. Of adds and removes by turns, a PATCH of a group of 10,000 members can have
+  about 150, and of 100,000 about 15; a bulk request can change those groups about 80 and 8 times. For
+  a `Patcher`, which does its own work, only `Config.MaxPatchOperations` counts.
+- The filters in `attributes` and `excludedAttributes` can have 10 comparisons.
 - In a bulk request, a POST needs a `bulkId`, `failOnErrors` below 1 is as none, and references that
   form a circle get a 409. References are also resolved in PATCH paths.
 - Responses have `Cache-Control: no-store`. A path with `//` or `..` in it is a 404, not a redirect.
 - `canonicalValues` are suggestions: others are accepted.
-- `password`, and any writeOnly attribute, cannot be removed, only replaced.
+- `password`, and any writeOnly attribute, cannot be removed, only replaced. An extension with one, or
+  with a boolean, cannot be removed as a whole.
+- A bulk request that is cancelled is answered with what was done, and a 503 for each operation that
+  was not.
 - In `/Schemas`, members have a `display` and must have a `value`, addresses have a `primary`, and ids
   are `caseExact`. The errata to the RFCs are applied.
 

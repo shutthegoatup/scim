@@ -40,6 +40,9 @@ type Store interface {
 	// transaction must be retried. A result that is [Resource.Equal] to current need not be
 	// saved, and should not change meta.lastModified.
 	//
+	// Apply does the work of the request, which can take about a second for a large resource and
+	// many operations, while the transaction is open.
+	//
 	// The selection is for what Update returns. Apply needs all of the current resource.
 	Update(ctx context.Context, id string, sel Selection, apply func(current Resource) (Resource, error)) (Resource, error)
 
@@ -56,7 +59,10 @@ type Patcher interface {
 	// Patch applies all of the operations, of which there is at least one, in order, or
 	// changes nothing and returns an error. It checks match as Delete does. It returns the
 	// resource as stored, or nil if that would cost too much: the client is then answered 204
-	// No Content, or, if it asked for certain attributes, with what Get returns.
+	// No Content, or, if it asked for certain attributes and Get succeeds, with what Get
+	// returns. The answer to a bulk request then has no version for the operation.
+	//
+	// The handler limits the work that it does itself, not that of Patch.
 	//
 	// If the operations include one that Patch does not handle, it changes nothing and
 	// returns an error that wraps [errors.ErrUnsupported]. The handler then calls Update.
