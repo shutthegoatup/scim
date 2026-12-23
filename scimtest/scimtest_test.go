@@ -62,7 +62,7 @@ func TestRun(t *testing.T) {
 			return scim.Resource{
 				"userName": fmt.Sprintf("Person%d", n),
 				"userType": "staff",
-				"emails":   []any{map[string]any{"value": fmt.Sprintf("person%d@corp.example", n)}},
+				"emails":   []scim.Value{{Value: fmt.Sprintf("person%d@corp.example", n)}},
 			}
 		}})
 		// The defaults suit a host which has no rules on what names look like.
@@ -130,7 +130,7 @@ func (p *patcher) Patch(ctx context.Context, id string, ops []scim.Operation, ma
 		if o.Op != scim.Remove {
 			op["value"] = o.Value
 		}
-		if p.mistake == "saves each operation" {
+		if strings.HasPrefix(p.mistake, "saves each") {
 			if err := send(op); err != nil {
 				return nil, err
 			}
@@ -172,6 +172,10 @@ func (s *strict) claim(r scim.Resource, owner any) (scim.Resource, error) {
 
 		s.mu.Lock()
 		address := strings.ToLower(fmt.Sprint(m["value"]))
+		if r["emails"] != nil && !s.anyone && !strings.HasSuffix(address, "@corp.example") {
+			s.mu.Unlock()
+			return nil, &scim.Error{Status: 400, Type: scim.TypeInvalidValue, Detail: "Not an address of ours: " + address}
+		}
 		had, taken := s.addresses[address]
 		s.addresses[address] = fmt.Sprint(owner)
 		s.mu.Unlock()
@@ -263,6 +267,15 @@ func (b broken) List(ctx context.Context, q scim.Query) (scim.Page, error) {
 
 func (b broken) Update(ctx context.Context, id string, sel scim.Selection, apply func(scim.Resource) (scim.Resource, error)) (scim.Resource, error) {
 	switch b.mistake {
+	case "saves a user that did not change", "saves a group that did not change":
+		return b.Store.Update(ctx, id, sel, func(current scim.Resource) (scim.Resource, error) {
+			next, err := apply(current)
+			if err == nil {
+				next = maps.Clone(next)
+				next["saved"] = time.Now().String()
+			}
+			return next, err
+		})
 	case "loads outside the transaction":
 		current, err := b.Get(ctx, id, scim.Selection{})
 		if err != nil {
@@ -315,7 +328,7 @@ func TestBroken(t *testing.T) {
 	switch mistake {
 	case "ignores filters in paths", "saves each operation":
 		users = newPatcher(t, unique, mistake)
-	case "adds members in place of the others", "patches whatever the version":
+	case "adds members in place of the others", "patches whatever the version", "saves each group operation":
 		groups = newPatcher(t, "", mistake)
 	}
 	h := everything(t, users, groups)
@@ -337,6 +350,9 @@ func TestRunFindsMistakes(t *testing.T) {
 		"not found as a plain error":          "Get",
 		"ignores filters in paths":            "Patch",
 		"saves each operation":                "PatchRefused",
+		"saves each group operation":          "Groups/refused",
+		"saves a user that did not change":    "Patch/nothing_new",
+		"saves a group that did not change":   "Groups/a_member_who_is_there_already",
 		"adds members in place of the others": "Groups",
 		"patches whatever the version":        "ETag",
 		"does nothing in bulk":                "Bulk",

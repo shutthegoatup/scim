@@ -221,10 +221,24 @@ func (s *suite) fresh() object {
 	name := s.name()
 	u := object{"userName": name + "@example.com"}
 	if s.newUser != nil {
-		u = maps.Clone(object(s.newUser()))
+		u = s.hostUser()
 	}
 	if u["externalId"] == nil {
 		u["externalId"] = name
+	}
+	return u
+}
+
+// hostUser returns what Options.NewUser does, as a client would send it: the host may have
+// given the attributes as structs.
+func (s *suite) hostUser() object {
+	var u object
+	b, err := json.Marshal(s.newUser())
+	if err == nil {
+		err = json.Unmarshal(b, &u)
+	}
+	if err != nil {
+		panic(fmt.Sprintf("scimtest: Options.NewUser returned what is not JSON: %v", err))
 	}
 	return u
 }
@@ -495,7 +509,7 @@ func (s *suite) testReplace(t *testing.T) {
 	next := object{"schemas": list{scim.UserSchemaID}, "id": "ignored", "userName": s.userName()}
 	if s.newUser != nil {
 		// The host may need more than a userName.
-		for k, v := range s.newUser() {
+		for k, v := range s.hostUser() {
 			if next[k] == nil {
 				next[k] = v
 			}
@@ -600,6 +614,10 @@ func (s *suite) testPatch(t *testing.T) {
 			}
 		})
 	}
+	t.Run("nothing new", func(t *testing.T) {
+		path, created := s.createUser(t, nil)
+		s.unchanged(t, path, operation("replace", "externalId", created["externalId"]))
+	})
 }
 
 func (s *suite) testPatchRefused(t *testing.T) {
@@ -629,6 +647,15 @@ func (s *suite) testPatchRefused(t *testing.T) {
 		})
 	}
 	s.refuse(t, 404, "", "PATCH", "/Users/"+s.name(), patchBody(first))
+}
+
+// unchanged patches a resource with what it has already, which must not count as a change.
+func (s *suite) unchanged(t *testing.T, path string, op object) {
+	t.Helper()
+	before := at(s.must(t, 200, "GET", path, nil), "meta", "lastModified")
+	if after := at(s.patch(t, path, op), "meta", "lastModified"); after != before {
+		t.Errorf("a PATCH that changed nothing moved meta.lastModified from %v to %v", before, after)
+	}
 }
 
 func (s *suite) testDelete(t *testing.T) {
@@ -911,6 +938,22 @@ func (s *suite) testGroups(t *testing.T) {
 		after := s.patch(t, path, operation("replace", "", object{"id": created["id"], "displayName": name}))
 		if after["displayName"] != name || members(after) != "01" {
 			t.Errorf("got %v", after)
+		}
+	})
+	t.Run("a member who is there already", func(t *testing.T) {
+		path, _ := group(t)
+		s.unchanged(t, path, operation("add", "members", list{member(1)}))
+	})
+	t.Run("refused", func(t *testing.T) {
+		path, _ := group(t)
+		before := s.must(t, 200, "GET", path, nil)
+		s.refuse(t, 400, "noTarget", "PATCH", path, patchBody(
+			operation("replace", "displayName", s.name()),
+			operation("add", "members", list{member(2)}),
+			operation("replace", `members[value eq "nobody"]`, member(2)),
+		))
+		if after := s.must(t, 200, "GET", path, nil); !same(after, before) {
+			t.Errorf("the refused PATCH changed\n%v\nto\n%v", before, after)
 		}
 	})
 	t.Run("without members", func(t *testing.T) {
