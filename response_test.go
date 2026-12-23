@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -201,14 +202,16 @@ func (s *structs) Create(ctx context.Context, r scim.Resource, sel scim.Selectio
 	return s.Store.Create(ctx, s.convert(r), sel)
 }
 
-func (s *structs) Update(ctx context.Context, id string, sel scim.Selection, apply func(scim.Resource) (scim.Resource, error)) (scim.Resource, error) {
-	return s.Store.Update(ctx, id, sel, func(current scim.Resource) (scim.Resource, error) {
+func (s *structs) Update(ctx context.Context, id string, change scim.Change) (scim.Resource, error) {
+	apply := change.Apply
+	change.Apply = func(current scim.Resource) (scim.Resource, error) {
 		next, err := apply(s.convert(current))
 		if err == nil && !next.Equal(s.convert(current)) {
 			s.unequal++
 		}
 		return next, err
-	})
+	}
+	return s.Store.Update(ctx, id, change)
 }
 
 func TestNoChangeIsEqual(t *testing.T) {
@@ -271,9 +274,9 @@ func (s *selecting) Get(ctx context.Context, id string, sel scim.Selection) (sci
 	return s.Store.Get(ctx, id, sel)
 }
 
-func (s *selecting) Update(ctx context.Context, id string, sel scim.Selection, apply func(scim.Resource) (scim.Resource, error)) (scim.Resource, error) {
-	s.note("Update", sel)
-	return s.Store.Update(ctx, id, sel, apply)
+func (s *selecting) Update(ctx context.Context, id string, change scim.Change) (scim.Resource, error) {
+	s.note("Update", change.Selection)
+	return s.Store.Update(ctx, id, change)
 }
 
 func (s *selecting) Patch(_ context.Context, _ string, _ []scim.Operation, _ scim.IfMatch, sel scim.Selection) (scim.Resource, error) {
@@ -397,5 +400,31 @@ func TestBulkReferencesInPaths(t *testing.T) {
 		{"op": "remove", "path": "members[not (value eq \"bulkId:none\") or display pr]"}]}}]}`)
 	if got := statuses(ops); !strings.HasPrefix(got, "4") {
 		t.Errorf("an unknown bulkId in a path gave %s", got)
+	}
+}
+
+// replacing notes which changes replace a resource.
+type replacing struct {
+	scimtest.Store
+	seen []bool
+}
+
+func (s *replacing) Update(ctx context.Context, id string, change scim.Change) (scim.Resource, error) {
+	s.seen = append(s.seen, change.Replace)
+	return s.Store.Update(ctx, id, change)
+}
+
+func TestStoresCanTellPutFromPatch(t *testing.T) {
+	store := &replacing{}
+	h := newHandler(t, scim.Config{MaxBulkOperations: 10, ResourceTypes: []scim.ResourceType{scim.Groups(store)}})
+	const group = `{"displayName": "G"}`
+	path := create(t, h, "/Groups", group)
+	patch := patchOps(`{"op": "replace", "path": "displayName", "value": "H"}`)
+	must(t, h, 200, "PUT", path, group)
+	must(t, h, 200, "PATCH", path, patch)
+	must(t, h, 200, "POST", "/Bulk", `{"Operations": [
+		{"method": "PUT", "path": "`+path+`", "data": `+group+`}, {"method": "PATCH", "path": "`+path+`", "data": `+patch+`}]}`)
+	if want := []bool{true, false, true, false}; !slices.Equal(store.seen, want) {
+		t.Errorf("Replace was %v, want %v", store.seen, want)
 	}
 }

@@ -33,6 +33,10 @@ func (h *handler) serviceProviderConfig(w http.ResponseWriter, r *http.Request) 
 	if schemes == nil {
 		schemes = []AuthenticationScheme{}
 	}
+	maxPayloadSize := h.MaxBodySize
+	if h.MaxBulkOperations == 0 {
+		maxPayloadSize = 0
+	}
 	location := h.baseURL(r) + "/ServiceProviderConfig"
 	doc := map[string]any{
 		"schemas": []any{serviceProviderConfigURN},
@@ -40,7 +44,7 @@ func (h *handler) serviceProviderConfig(w http.ResponseWriter, r *http.Request) 
 		"bulk": map[string]any{
 			"supported":      h.MaxBulkOperations > 0,
 			"maxOperations":  h.MaxBulkOperations,
-			"maxPayloadSize": h.MaxBodySize,
+			"maxPayloadSize": maxPayloadSize,
 		},
 		"filter":                map[string]any{"supported": true, "maxResults": h.MaxResults},
 		"changePassword":        supported(changePassword),

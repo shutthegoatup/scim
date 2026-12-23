@@ -110,7 +110,6 @@ func TestMalformedValues(t *testing.T) {
 	}
 }
 
-// TestCreatedValues checks what an operation may put in a value that its filter did not find.
 // TestRemovedByValue checks that what stands beside the "value" of a value to remove, which
 // says all that is needed, does not matter.
 func TestRemovedByValue(t *testing.T) {
@@ -126,6 +125,7 @@ func TestRemovedByValue(t *testing.T) {
 	}
 }
 
+// TestCreatedValues checks what an operation may put in a value that its filter did not find.
 func TestCreatedValues(t *testing.T) {
 	users := scim.Users(newStore())
 	for i := range users.Schema.Attributes {

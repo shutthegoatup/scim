@@ -18,8 +18,8 @@ import (
 //   - Value has the attribute's type, as [Resource] documents: see [Operation.Decode]. For a
 //     multi-valued attribute as a whole it is a []any without duplicates, never empty.
 //   - The removal of an extension has become a Remove of each of its attributes, also of those
-//     that are required while the extension is there. It is refused if one is WriteOnly or a
-//     Boolean, which can only be replaced.
+//     that are required while the extension is there. If one is WriteOnly or a Boolean, which
+//     can only be replaced, a removal by path is refused.
 //   - A null value or an empty list has become a Remove. Members removed by listing them in
 //     the value have become a filter: remove members[value eq "a" or value eq "b"], for which
 //     [filter.AnyOf] gives the ids. Members added in several operations in a row, or removed
@@ -33,7 +33,8 @@ import (
 //   - An Immutable attribute or sub-attribute keeps the value it has: mutability. Values of a
 //     multi-valued attribute can still be removed, or replaced all at once.
 //   - A Path.Filter must not leave a required attribute without values: mutability. An
-//     extension or a value must have what its schema requires: invalidValue.
+//     extension or a value must have what its schema requires, and a required extension must
+//     stay: invalidValue.
 //   - An Add or Replace whose Path.Filter matches nothing creates a value if the filter only
 //     says what sub-attributes equal, other than "value" and ReadOnly ones, and either Op is
 //     Add or the path has a sub-attribute: noTarget.
@@ -42,6 +43,9 @@ import (
 //   - A value to add that is there already gains the sub-attributes it lacked. Members are the
 //     same if their value is. Values that are not Immutable, such as email addresses, are the
 //     same if their type is too.
+//   - The Remove of a WriteOnly or Boolean attribute comes only from a null extension in a value
+//     without a path, before those of its other attributes. It is refused if any of the
+//     extension is stored, and otherwise changes nothing: mutability.
 //   - ReadOnly sub-attributes describe the "value" next to them, and go when it changes.
 type Operation struct {
 	Op    Op
@@ -203,7 +207,7 @@ func (r *operationReader) readKeys(seen names, op Op, prefix string, attrs map[s
 		}
 		if attrs[key] == nil {
 			if found.urn != "" {
-				if err := r.readExtension(op, found, nil); err != nil {
+				if err := r.removeExtension(found); err != nil {
 					return err
 				}
 			}
@@ -259,13 +263,32 @@ func (r *operationReader) readExtension(op Op, ext target, value any) error {
 	if slices.ContainsFunc(r.resourceType.Extensions, func(e Extension) bool { return e.Schema.ID == ext.urn && e.Required }) {
 		return badRequest(TypeMutability, "The extension %s is required", ext.urn)
 	}
-	// With all of its attributes gone, the extension is too, required attributes or not.
+	for i := range ext.all {
+		if err := (target{urn: ext.urn, attr: &ext.all[i]}).removable(); err != nil {
+			return err
+		}
+	}
+	return r.removeExtension(ext)
+}
+
+// removeExtension appends the removal of each of an extension's attributes. With all of them
+// gone the extension is too, required attributes or not. Those that cannot be removed come
+// first, so that whoever applies them can still tell whether there is anything to remove.
+func (r *operationReader) removeExtension(ext target) error {
+	var first, rest []Operation
 	for i := range ext.all {
 		found := target{urn: ext.urn, attr: &ext.all[i]}
-		if found.attr.Mutability == ReadOnly {
-			continue
+		o := Operation{Remove, filter.Path{Attr: found.name()}, nil, found}
+		switch {
+		case found.attr.Mutability == ReadOnly:
+		case found.removable() != nil:
+			first = append(first, o)
+		default:
+			rest = append(rest, o)
 		}
-		if err := r.remove(Operation{Remove, filter.Path{Attr: found.name()}, nil, found}); err != nil {
+	}
+	for _, o := range append(first, rest...) {
+		if err := r.append(o); err != nil {
 			return err
 		}
 	}
@@ -345,19 +368,23 @@ func (r *operationReader) readRemoval(o Operation) error {
 	if o.target.leaf().Required && (o.Path.Filter == nil || o.target.sub != nil) {
 		return badRequest(TypeMutability, "The attribute %s is required", o.Path.Attr)
 	}
-	return r.remove(o)
-}
-
-// remove appends the removal of an attribute, which may be required if its extension goes too.
-func (r *operationReader) remove(o Operation) error {
-	switch {
-	case o.target.leaf().Mutability == WriteOnly:
-		return badRequest(TypeMutability, "The attribute %s is writeOnly and can only be replaced", o.Path.Attr)
-	case o.target.boolean():
-		return badRequest(TypeMutability, "The attribute %s is true or false and can only be replaced", o.Path.Attr)
+	if err := o.target.removable(); err != nil {
+		return err
 	}
 	o.Op, o.Value = Remove, nil
 	return r.append(o)
+}
+
+// removable returns an error if the target can only be replaced. One that is ReadOnly passes:
+// clients cannot name it.
+func (t target) removable() error {
+	switch {
+	case t.leaf().Mutability == WriteOnly:
+		return badRequest(TypeMutability, "The attribute %s is writeOnly and can only be replaced", t.name())
+	case t.boolean() && !t.readOnly():
+		return badRequest(TypeMutability, "The attribute %s is true or false and can only be replaced", t.name())
+	}
+	return nil
 }
 
 // readSubAttributes splits an operation on a complex attribute that is not multi-valued.

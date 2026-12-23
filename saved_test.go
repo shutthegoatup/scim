@@ -28,9 +28,9 @@ func (s *saving) Create(ctx context.Context, r scim.Resource, sel scim.Selection
 	return s.Store.Create(ctx, r, sel)
 }
 
-func (s *saving) Update(ctx context.Context, id string, sel scim.Selection, apply func(scim.Resource) (scim.Resource, error)) (scim.Resource, error) {
+func (s *saving) Update(ctx context.Context, id string, change scim.Change) (scim.Resource, error) {
 	defer s.saved()
-	return s.Store.Update(ctx, id, sel, apply)
+	return s.Store.Update(ctx, id, change)
 }
 
 // titles is a Patcher that takes every operation to set the title.
@@ -41,11 +41,11 @@ type titles struct {
 }
 
 func (p *titles) Patch(ctx context.Context, id string, ops []scim.Operation, _ scim.IfMatch, sel scim.Selection) (scim.Resource, error) {
-	r, err := p.Update(ctx, id, sel, func(current scim.Resource) (scim.Resource, error) {
+	r, err := p.Update(ctx, id, scim.Change{Selection: sel, Apply: func(current scim.Resource) (scim.Resource, error) {
 		next := maps.Clone(current)
 		next["title"] = ops[0].Value
 		return next, nil
-	})
+	}})
 	if !p.returns {
 		r = nil
 	}

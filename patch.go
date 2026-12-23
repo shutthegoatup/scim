@@ -20,6 +20,11 @@ func (t *ResourceType) patch(ctx context.Context, b *budget, current Resource, o
 			if values = maps.Clone(ext); values == nil {
 				values = map[string]any{}
 			}
+			if o.Op == Remove && len(values) > 0 {
+				if err := o.target.removable(); err != nil {
+					return nil, err
+				}
+			}
 		}
 		if err := o.apply(ctx, b, values); err != nil {
 			return nil, err
