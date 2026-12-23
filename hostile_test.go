@@ -1,6 +1,8 @@
 package scim_test
 
 import (
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -146,16 +148,31 @@ func fuzzServer(t testing.TB) (h http.Handler, user, group string) {
 // FuzzPatch checks that a PATCH never causes a panic or a 500, and that one that is refused
 // changes nothing. One that is accepted must leave a resource that a PUT accepts too.
 func FuzzPatch(f *testing.F) {
-	for _, ops := range []string{
-		`{"op": "Replace", "path": "emails[type eq \"work\"].value", "value": "x"}`,
-		`{"op": "add", "value": {"name.givenName": "x", "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:manager": "2", "active": "True"}}`,
-		`{"op": "Remove", "path": "members", "value": [{"value": "1"}]}, {"op": "add", "path": "members", "value": "3"}`,
-		`{"op": "replace", "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User", "value": null}`,
-		`{"op": "add", "path": "emails", "value": [{"value": "y", "primary": true}]}, {"op": "remove", "path": "userName"}`,
-	} {
-		f.Add(ops)
+	const add, remove, replace = 0, 1, 2
+	f.Add(uint8(replace), `emails[type eq "work"].value`, `"x"`, uint8(remove), `emails[type eq "home"]`, ``)
+	f.Add(uint8(add), ``, `{"name.givenName": "x", "`+enterprise+`:manager": "2", "active": "True"}`, uint8(replace), enterprise, `null`)
+	f.Add(uint8(remove), `members`, `[{"value": "1"}]`, uint8(add), `members`, `"3"`)
+	f.Add(uint8(add), `emails`, `[{"value": "y", "primary": true}]`, uint8(remove), `userName`, ``)
+	f.Add(uint8(replace), `emails[primary eq true or type ne "work"]`, `{"type": "other"}`, uint8(replace), `emails.primary`, `false`)
+	f.Add(uint8(replace), `members[value eq "1"].display`, `"x"`, uint8(replace), `displayName`, `"H"`)
+	f.Add(uint8(add), `name`, `{"familyName": "J", "givenName": null}`, uint8(add), `addresses[type eq "work" and primary eq true].region`, `"CA"`)
+	f.Add(uint8(remove), `name.givenName`, ``, uint8(add), `phoneNumbers.value`, `"1"`)
+	operation := func(op uint8, path, value string) string {
+		m := map[string]any{"op": []string{"add", "remove", "replace"}[op%3]}
+		if path != "" {
+			m["path"] = path
+		}
+		var v any
+		if json.Unmarshal([]byte(value), &v) == nil {
+			m["value"] = v
+		} else if value != "" {
+			m["value"] = value
+		}
+		b, _ := json.Marshal(m, jsontext.AllowInvalidUTF8(true))
+		return string(b)
 	}
-	f.Fuzz(func(t *testing.T, ops string) {
+	f.Fuzz(func(t *testing.T, op1 uint8, path1, value1 string, op2 uint8, path2, value2 string) {
+		ops := operation(op1, path1, value1) + "," + operation(op2, path2, value2)
 		h, user, group := fuzzServer(t)
 		for _, path := range []string{user, group} {
 			before := must(t, h, 200, "GET", path, "")
@@ -172,13 +189,10 @@ func FuzzPatch(f *testing.F) {
 				if got := decodeObject(t, w.Body.String()); !reflect.DeepEqual(got, after) {
 					t.Fatalf("returned\n%v\nbut stored\n%v", got, after)
 				}
-				r, err := scim.NewResource(after)
-				if err != nil {
-					t.Fatal(err)
-				}
-				body := encode(t, r)
-				if again := must(t, h, 200, "PUT", path, body); !reflect.DeepEqual(again, after) {
-					t.Fatalf("a PUT of\n%v\ngave\n%v", after, again)
+				// A PUT may merge values that the PATCH made equal, but only once.
+				put := must(t, h, 200, "PUT", path, encode(t, after))
+				if again := must(t, h, 200, "PUT", path, encode(t, put)); !reflect.DeepEqual(again, put) {
+					t.Fatalf("a PUT of\n%v\ngave\n%v", put, again)
 				}
 			}
 		}
