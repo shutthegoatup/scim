@@ -45,7 +45,7 @@ mux.Handle("/scim/v2/", authenticate(http.StripPrefix("/scim/v2", h)))
 PUT and PATCH use, over `database/sql`:
 
 ```go
-func (s *Users) Update(ctx context.Context, id string, _ scim.Selection, apply func(scim.Resource) (scim.Resource, error)) (scim.Resource, error) {
+func (s *Users) Update(ctx context.Context, id string, change scim.Change) (scim.Resource, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -55,7 +55,7 @@ func (s *Users) Update(ctx context.Context, id string, _ scim.Selection, apply f
 	if err != nil {
 		return nil, err
 	}
-	next, err := apply(current)
+	next, err := change.Apply(current)
 	if err != nil {
 		return nil, err
 	}
@@ -82,11 +82,12 @@ extension, a `Patcher`, and a [filter to SQL](https://pkg.go.dev/github.com/shut
 
 ## What the host does
 
-- **Authentication.** The handler answers whoever reaches it. Put middleware before it, and say
-  what it expects in `Config.AuthenticationSchemes`. `scim.WriteError` refuses a request in SCIM's
-  form.
+- **Authentication.** The handler answers whoever reaches it. Put middleware before the whole of it,
+  never before a list of its routes: `/Users/` is served as `/Users` is, and the handler answers the
+  paths that it does not know, such as `/users`, too. Say what the middleware expects in
+  `Config.AuthenticationSchemes`. `scim.WriteError` refuses a request in SCIM's form.
 - **Authorization by method and path**, if you do that, has two exceptions to know. A POST to
-  `/Users/.search` only reads. A POST to `/Bulk` does whatever its operations say, to any resource
+  `/Users/.search` only reads, and must need no more than a GET of `/Users`. A POST to `/Bulk` does whatever its operations say, to any resource
   type. Bulk requests are off unless you set `Config.MaxBulkOperations`.
 - **Its own address.** Without `Config.BaseURL` the handler takes the links in its answers from the
   request, whose `Host` header is the client's to choose. Set it.
@@ -180,10 +181,12 @@ On purpose:
   nothing. An email address, phone number and the like is identified by its `value` and `type`: the
   same address can be there for work and for home, and one without a `type` is the same as one with.
 - What the server says of a value in readOnly sub-attributes, such as a manager's `displayName`, stays
-  with it in a PUT and goes when the `value` changes. In a list they stay with
-  the same `value` and `type`, or the same member: one given another `type` loses them.
-- Each `$ref` of a member, group or manager is the handler's to make and is ignored in requests. It
-  is left out if the resource type cannot be told, as for a member without a `type` where both users
+  with it in a PUT and goes when the `value` changes. In a list they stay with the same `value` and
+  `type`, or the same member: one given another `type` loses them. Those of a value without a `value`,
+  such as a postal address, stay when a PATCH changes a part of it and go when a PUT replaces it.
+- Each `$ref` of a member, group or manager is the handler's to make: one in a request, such as
+  `manager.$ref`, is ignored. A store need not return any, and one
+  that it does return is shown as it is. The handler's is left out if the resource type cannot be told, as for a member without a `type` where both users
   and groups are served.
 - `If-Match` compares weakly, as the RFC's examples need, though HTTP does not.
   A malformed one matches nothing: 412.
@@ -218,7 +221,8 @@ On purpose:
 - Responses have `Cache-Control: no-store`. A path with `//` or `..` in it is a 404, not a redirect.
 - `canonicalValues` are suggestions: others are accepted.
 - `password`, and any writeOnly attribute, cannot be removed, only replaced. An extension with one, or
-  with a boolean, cannot be removed as a whole.
+  with a boolean, cannot be removed as a whole. If it is null in a PATCH without a `path`, though, and
+  nothing of it is stored, there is nothing to refuse.
 - A bulk request that is cancelled is answered with what was done, and a 503 for each operation that
   was not.
 - In `/Schemas`, members have a `display` and must have a `value`, addresses have a `primary`, and ids

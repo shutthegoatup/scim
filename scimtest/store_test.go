@@ -61,9 +61,9 @@ func TestStorePassword(t *testing.T) {
 	if err != nil || created["password"] != nil {
 		t.Fatalf("got %v, %v", created, err)
 	}
-	_, err = store.Update(t.Context(), created.ID(), scim.Selection{}, func(scim.Resource) (scim.Resource, error) {
+	_, err = store.Update(t.Context(), created.ID(), scim.Change{Apply: func(scim.Resource) (scim.Resource, error) {
 		return scim.Resource{"id": created.ID(), "userName": "b"}, nil
-	})
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}

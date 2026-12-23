@@ -218,7 +218,7 @@ func (b *bulkRequest) resolveAndDo(ctx context.Context, op *bulkOperation) (resu
 	if _, err := checkID(id); err != nil {
 		return result{}, err
 	}
-	c := change{
+	c := writeRequest{
 		resourceType: t, base: b.base, id: id, body: op.data, match: IfMatch{op.version}, budget: b.budget, brief: true,
 		// A response has the location and version of the resource, and not the rest.
 		selection: Selection{resourceType: t, only: []filter.Path{{Attr: filter.Attr{Name: "meta"}}}},

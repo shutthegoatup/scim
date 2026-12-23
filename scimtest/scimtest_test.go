@@ -195,14 +195,16 @@ func (s *strict) Create(ctx context.Context, r scim.Resource, sel scim.Selection
 	return s.Store.Create(ctx, next, sel)
 }
 
-func (s *strict) Update(ctx context.Context, id string, sel scim.Selection, apply func(scim.Resource) (scim.Resource, error)) (scim.Resource, error) {
-	return s.Store.Update(ctx, id, sel, func(current scim.Resource) (scim.Resource, error) {
+func (s *strict) Update(ctx context.Context, id string, change scim.Change) (scim.Resource, error) {
+	apply := change.Apply
+	change.Apply = func(current scim.Resource) (scim.Resource, error) {
 		next, err := apply(current)
 		if err != nil {
 			return nil, err
 		}
 		return s.claim(next, current["externalId"])
-	})
+	}
+	return s.Store.Update(ctx, id, change)
 }
 
 // busy is a store that has every other change tried again.
@@ -211,12 +213,12 @@ type busy struct {
 	calls atomic.Int64
 }
 
-func (s *busy) Update(ctx context.Context, id string, sel scim.Selection, apply func(scim.Resource) (scim.Resource, error)) (scim.Resource, error) {
-	r, err := s.Get(ctx, id, sel)
+func (s *busy) Update(ctx context.Context, id string, change scim.Change) (scim.Resource, error) {
+	r, err := s.Get(ctx, id, change.Selection)
 	if members, _ := r["members"].([]any); err == nil && len(members) > 2 && s.calls.Add(1)%2 == 0 {
 		return nil, &scim.Error{Status: 409, Detail: "Try again"}
 	}
-	return s.Store.Update(ctx, id, sel, apply)
+	return s.Store.Update(ctx, id, change)
 }
 
 // broken is a store with one mistake.
@@ -265,31 +267,34 @@ func (b broken) List(ctx context.Context, q scim.Query) (scim.Page, error) {
 	return page, err
 }
 
-func (b broken) Update(ctx context.Context, id string, sel scim.Selection, apply func(scim.Resource) (scim.Resource, error)) (scim.Resource, error) {
+func (b broken) Update(ctx context.Context, id string, change scim.Change) (scim.Resource, error) {
 	switch b.mistake {
 	case "saves a user that did not change", "saves a group that did not change":
-		return b.Store.Update(ctx, id, sel, func(current scim.Resource) (scim.Resource, error) {
+		apply := change.Apply
+		change.Apply = func(current scim.Resource) (scim.Resource, error) {
 			next, err := apply(current)
 			if err == nil {
 				next = maps.Clone(next)
 				next["saved"] = time.Now().String()
 			}
 			return next, err
-		})
+		}
+		return b.Store.Update(ctx, id, change)
 	case "loads outside the transaction":
 		current, err := b.Get(ctx, id, scim.Selection{})
 		if err != nil {
 			return nil, err
 		}
-		next, err := apply(current)
+		next, err := change.Apply(current)
 		if err != nil {
 			return nil, err
 		}
 		// Others get to save in between.
 		time.Sleep(20 * time.Millisecond)
-		return b.Store.Update(ctx, id, sel, func(scim.Resource) (scim.Resource, error) { return next, nil })
+		change.Apply = func(scim.Resource) (scim.Resource, error) { return next, nil }
 	case "merges":
-		return b.Store.Update(ctx, id, sel, func(current scim.Resource) (scim.Resource, error) {
+		apply := change.Apply
+		change.Apply = func(current scim.Resource) (scim.Resource, error) {
 			next, err := apply(current)
 			for k, v := range current {
 				if _, ok := next[k]; !ok && err == nil {
@@ -297,9 +302,10 @@ func (b broken) Update(ctx context.Context, id string, sel scim.Selection, apply
 				}
 			}
 			return next, err
-		})
+		}
+		return b.Store.Update(ctx, id, change)
 	}
-	return b.Store.Update(ctx, id, sel, apply)
+	return b.Store.Update(ctx, id, change)
 }
 
 func (b broken) Delete(ctx context.Context, id string, match scim.IfMatch) error {

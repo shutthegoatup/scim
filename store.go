@@ -30,25 +30,32 @@ type Store interface {
 	// List returns a page of the resources that match a query.
 	List(ctx context.Context, q Query) (Page, error)
 
-	// Update changes a resource to what apply makes of it and returns it as stored. In one
-	// transaction, or under a lock, it loads the whole current resource, calls apply and
-	// saves the result. If apply fails, Update changes nothing and returns apply's error.
-	//
-	// The result of apply replaces the resource: an attribute missing from it no longer has
-	// a value. The exception is a WriteOnly attribute such as password, which is there only
-	// if the client set it. Apply does not modify current, and may be called again if the
-	// transaction must be retried. A result that is [Resource.Equal] to current need not be
-	// saved, and should not change meta.lastModified.
-	//
-	// Apply does the work of the request, which can take about a second for a large resource and
-	// many operations, while the transaction is open.
-	//
-	// The selection is for what Update returns. Apply needs all of the current resource.
-	Update(ctx context.Context, id string, sel Selection, apply func(current Resource) (Resource, error)) (Resource, error)
+	// Update changes a resource to what change.Apply makes of it and returns it as stored. In
+	// one transaction, or under a lock, it loads the whole current resource, calls Apply and
+	// saves the result. If Apply fails, Update changes nothing and returns Apply's error.
+	Update(ctx context.Context, id string, change Change) (Resource, error)
 
 	// Delete removes a resource. If match.Check refuses the current resource's version, it
 	// changes nothing and returns that error. A store without versions passes "".
 	Delete(ctx context.Context, id string, match IfMatch) error
+}
+
+// Change is what [Store].Update is to do to a resource.
+type Change struct {
+	// Apply returns what current, the whole resource, becomes. The result replaces it: an
+	// attribute missing from it no longer has a value. The exception is a WriteOnly attribute
+	// such as password, which is there only if the client set it. A result that is
+	// [Resource.Equal] to current need not be saved, and should not change meta.lastModified.
+	//
+	// Apply does not modify current, and may be called again if the transaction must be
+	// retried. It does the work of the request, which can take about a second for a large
+	// resource and many operations, while the transaction is open.
+	Apply func(current Resource) (Resource, error)
+	// Replace is true if the client sent the whole resource, with a PUT, and false if it sent
+	// changes to it, with a PATCH. The result of Apply is complete either way.
+	Replace bool
+	// Selection is for what Update returns. Apply needs all of the current resource.
+	Selection Selection
 }
 
 // Patcher is implemented by a [Store] that can apply PATCH operations itself, for resources

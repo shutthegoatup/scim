@@ -289,8 +289,8 @@ func location(base string, t *ResourceType, id string) string {
 	return base + t.Endpoint + "/" + url.PathEscape(id)
 }
 
-// change is a request to create or change a resource, sent alone or in a bulk request.
-type change struct {
+// writeRequest is a request to create or change a resource, sent alone or in a bulk request.
+type writeRequest struct {
 	resourceType *ResourceType
 	base         string
 	id           string
@@ -394,7 +394,7 @@ func ifMatch(r *http.Request) IfMatch {
 
 func (h *handler) change(
 	w http.ResponseWriter, r *http.Request, t *ResourceType,
-	do func(context.Context, change) (result, error),
+	do func(context.Context, writeRequest) (result, error),
 ) error {
 	sel, _, err := t.params(r)
 	if err != nil {
@@ -408,7 +408,7 @@ func (h *handler) change(
 	if err != nil {
 		return err
 	}
-	c := change{
+	c := writeRequest{
 		resourceType: t,
 		base:         h.baseURL(r),
 		id:           id,
@@ -432,7 +432,7 @@ func (h *handler) change(
 
 // respond makes the answer to a change from the resource that a store returned for it. The
 // change is saved by then, so that only a mistake of the store's is still an error.
-func (h *handler) respond(c change, status int, stored Resource, err error) (result, error) {
+func (h *handler) respond(c writeRequest, status int, stored Resource, err error) (result, error) {
 	if err != nil {
 		return result{}, err
 	}
@@ -449,7 +449,7 @@ func (h *handler) respond(c change, status int, stored Resource, err error) (res
 	return res, nil
 }
 
-func (h *handler) create(ctx context.Context, c change) (result, error) {
+func (h *handler) create(ctx context.Context, c writeRequest) (result, error) {
 	next, err := c.resourceType.read(c.body)
 	if err != nil {
 		return result{}, err
@@ -458,18 +458,18 @@ func (h *handler) create(ctx context.Context, c change) (result, error) {
 	return h.respond(c, http.StatusCreated, stored, err)
 }
 
-func (h *handler) replace(ctx context.Context, c change) (result, error) {
+func (h *handler) replace(ctx context.Context, c writeRequest) (result, error) {
 	next, err := c.resourceType.read(c.body)
 	if err != nil {
 		return result{}, err
 	}
-	stored, err := c.update(ctx, func(current Resource) (Resource, error) {
+	stored, err := c.update(ctx, true, func(current Resource) (Resource, error) {
 		return c.resourceType.replace(current, next)
 	})
 	return h.respond(c, http.StatusOK, stored, err)
 }
 
-func (h *handler) modify(ctx context.Context, c change) (result, error) {
+func (h *handler) modify(ctx context.Context, c writeRequest) (result, error) {
 	t := c.resourceType
 	ops, err := t.operations(c.body, h.MaxPatchOperations)
 	if err != nil {
@@ -501,19 +501,19 @@ func (h *handler) modify(ctx context.Context, c change) (result, error) {
 			return h.respond(c, http.StatusOK, stored, err)
 		}
 	}
-	stored, err := c.update(ctx, func(current Resource) (Resource, error) {
+	stored, err := c.update(ctx, false, func(current Resource) (Resource, error) {
 		return t.patch(ctx, c.budget, current, ops)
 	})
 	return h.respond(c, http.StatusOK, stored, err)
 }
 
 // update has the store change a resource, once its version is checked.
-func (c change) update(ctx context.Context, apply func(Resource) (Resource, error)) (Resource, error) {
+func (c writeRequest) update(ctx context.Context, replace bool, apply func(Resource) (Resource, error)) (Resource, error) {
 	// A bulk request can load a large resource many times.
 	if err := c.budget.spend(ctx, 0); err != nil {
 		return nil, err
 	}
-	return c.resourceType.Store.Update(ctx, c.id, c.selection, func(current Resource) (Resource, error) {
+	checked := func(current Resource) (Resource, error) {
 		current, err := normalize(current)
 		if err != nil {
 			return nil, err
@@ -523,7 +523,8 @@ func (c change) update(ctx context.Context, apply func(Resource) (Resource, erro
 			return nil, err
 		}
 		return apply(current)
-	})
+	}
+	return c.resourceType.Store.Update(ctx, c.id, Change{Apply: checked, Replace: replace, Selection: c.selection})
 }
 
 // param returns the values of a query parameter, whose name is matched without regard to case.

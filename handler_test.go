@@ -504,11 +504,11 @@ func (f failing) List(context.Context, scim.Query) (scim.Page, error) {
 	return scim.Page{Resources: []scim.Resource{f.resource}, Total: 1}, f.err
 }
 
-func (f failing) Update(_ context.Context, _ string, _ scim.Selection, apply func(scim.Resource) (scim.Resource, error)) (scim.Resource, error) {
+func (f failing) Update(_ context.Context, _ string, change scim.Change) (scim.Resource, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
-	return apply(f.resource)
+	return change.Apply(f.resource)
 }
 
 func (f failing) Delete(context.Context, string, scim.IfMatch) error { return f.err }
@@ -663,8 +663,8 @@ func (s tenantStore) List(ctx context.Context, q scim.Query) (scim.Page, error) 
 	return s.of(ctx).List(ctx, q)
 }
 
-func (s tenantStore) Update(ctx context.Context, id string, sel scim.Selection, apply func(scim.Resource) (scim.Resource, error)) (scim.Resource, error) {
-	return s.of(ctx).Update(ctx, id, sel, apply)
+func (s tenantStore) Update(ctx context.Context, id string, change scim.Change) (scim.Resource, error) {
+	return s.of(ctx).Update(ctx, id, change)
 }
 
 func (s tenantStore) Delete(ctx context.Context, id string, match scim.IfMatch) error {

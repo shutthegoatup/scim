@@ -221,7 +221,7 @@ func TestDiscovery(t *testing.T) {
 		equal(t, must(t, h, 200, "GET", "/ServiceProviderConfig", ""), `{
 			"schemas": ["urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig"],
 			"patch": {"supported": true},
-			"bulk": {"supported": false, "maxOperations": 0, "maxPayloadSize": 4194304},
+			"bulk": {"supported": false, "maxOperations": 0, "maxPayloadSize": 0},
 			"filter": {"supported": true, "maxResults": 200},
 			"changePassword": {"supported": false},
 			"sort": {"supported": false},
@@ -242,7 +242,7 @@ func TestDiscovery(t *testing.T) {
 		equal(t, must(t, h, 200, "GET", "/ServiceProviderConfig", ""), `{
 			"documentationUri": "https://example.com/help",
 			"patch": {"supported": true},
-			"bulk": {"supported": false, "maxOperations": 0, "maxPayloadSize": 1000},
+			"bulk": {"supported": false, "maxOperations": 0, "maxPayloadSize": 0},
 			"filter": {"supported": true, "maxResults": 5},
 			"changePassword": {"supported": true},
 			"sort": {"supported": true},
@@ -252,6 +252,11 @@ func TestDiscovery(t *testing.T) {
 			]
 		}`)
 		refuse(t, h, 501, "", "POST", "/Bulk", `{"Operations": []}`)
+	})
+	t.Run("bulk", func(t *testing.T) {
+		h := newHandler(t, scim.Config{ResourceTypes: resourceTypes(), MaxBulkOperations: 7})
+		equal(t, map[string]any{"bulk": must(t, h, 200, "GET", "/ServiceProviderConfig", "")["bulk"]},
+			`{"bulk": {"supported": true, "maxOperations": 7, "maxPayloadSize": 4194304}}`)
 	})
 	t.Run("resource types", func(t *testing.T) {
 		equal(t, must(t, newServer(t), 200, "GET", "/ResourceTypes/User", ""), `{

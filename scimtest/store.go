@@ -78,7 +78,7 @@ func (s *Store) List(_ context.Context, q scim.Query) (scim.Page, error) {
 }
 
 // Update implements [scim.Store].
-func (s *Store) Update(_ context.Context, id string, _ scim.Selection, apply func(scim.Resource) (scim.Resource, error)) (scim.Resource, error) {
+func (s *Store) Update(_ context.Context, id string, change scim.Change) (scim.Resource, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	i, err := s.find(id)
@@ -87,7 +87,7 @@ func (s *Store) Update(_ context.Context, id string, _ scim.Selection, apply fun
 	}
 	stored := s.resources[i]
 	current := visible(stored)
-	next, err := apply(current)
+	next, err := change.Apply(current)
 	if err != nil {
 		return nil, err
 	}

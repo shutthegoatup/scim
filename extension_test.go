@@ -2,6 +2,7 @@ package scim_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/shutthegoatup/scim"
@@ -44,6 +45,9 @@ func TestExtensionRemoved(t *testing.T) {
 					path := create(t, h, "/Widgets", created)
 					patching.ops = nil
 					if tc.refused {
+						if route == "Patcher" && !strings.Contains(op, "path") {
+							continue // See TestNullExtension.
+						}
 						unchanged(t, h, "mutability", "PATCH", path, patchOps(op))
 						if patching.ops != nil {
 							t.Errorf("%s reached the Patcher", op)
@@ -62,6 +66,53 @@ func TestExtensionRemoved(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestNullExtension checks that a null extension among the values of a PATCH is refused only if
+// there is something to remove.
+func TestNullExtension(t *testing.T) {
+	const color = `"` + colorURN + `"`
+	for _, a := range []scim.Attribute{
+		{Name: "glossy", Type: scim.Boolean},
+		{Name: "pin", Mutability: scim.WriteOnly, Returned: scim.ReturnedNever},
+	} {
+		h := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{colorWith(newStore(), a)}})
+		null := `{"op": "replace", "value": {` + color + `: null, "code": "c"}}`
+		path := create(t, h, "/Widgets", `{"label": "l"}`)
+		equal(t, must(t, h, 200, "PATCH", path, patchOps(null)), `{"label": "l", "code": "c"}`)
+		equal(t, must(t, h, 200, "PATCH", path, patchOps(null+", "+null)), `{"label": "l", "code": "c"}`)
+		unchanged(t, h, "mutability", "PATCH", path, patchOps(`{"op": "remove", "path": `+color+`}`))
+		unchanged(t, h, "mutability", "PATCH", path, patchOps(`{"op": "add", "path": "`+colorURN+`:name", "value": "red"}, `+null))
+		unchanged(t, h, "mutability", "PATCH", create(t, h, "/Widgets", `{"label": "l", `+color+`: {"name": "red"}}`), patchOps(null))
+
+		store := &patcher{}
+		h = newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{colorWith(store, a)}})
+		must(t, h, 204, "PATCH", "/Widgets/1", patchOps(`{"op": "replace", "value": {`+color+`: null}}`))
+		if len(store.ops) != 4 || store.ops[0].Path.String() != colorURN+":"+a.Name {
+			t.Errorf("the Patcher was given %v, want the removal of %s first", store.ops, a.Name)
+		}
+	}
+}
+
+// TestExtensionWithReadOnly checks that what the server alone says is not in the way of a removal,
+// nor removed.
+func TestExtensionWithReadOnly(t *testing.T) {
+	store := &patcher{}
+	faded := scim.Attribute{Name: "faded", Type: scim.Boolean, Mutability: scim.ReadOnly}
+	h := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{colorWith(store, faded)}})
+	must(t, h, 204, "PATCH", "/Widgets/1", patchOps(`{"op": "remove", "path": "`+colorURN+`"}`))
+	if len(store.ops) != 3 {
+		t.Errorf("the Patcher was given %v, want the removal of the three others", store.ops)
+	}
+}
+
+func TestNullExtensionThatIsRequired(t *testing.T) {
+	w := widgets(newStore())
+	w.Extensions[0].Required = true
+	h := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{w}})
+	path := create(t, h, "/Widgets", `{"label": "l", "`+colorURN+`": {"name": "red"}}`)
+	unchanged(t, h, "invalidValue", "PATCH", path, patchOps(`{"op": "replace", "value": {"`+colorURN+`": null}}`))
+	unchanged(t, h, "mutability", "PATCH", path, patchOps(`{"op": "remove", "path": "`+colorURN+`"}`))
 }
 
 // TestExtensionLeftOut checks what a PUT without an extension leaves of it.

@@ -111,11 +111,13 @@ type cancelling struct {
 	cancel func()
 }
 
-func (s *cancelling) Update(ctx context.Context, id string, sel scim.Selection, apply func(scim.Resource) (scim.Resource, error)) (scim.Resource, error) {
-	return s.Store.Update(ctx, id, sel, func(current scim.Resource) (scim.Resource, error) {
+func (s *cancelling) Update(ctx context.Context, id string, change scim.Change) (scim.Resource, error) {
+	apply := change.Apply
+	change.Apply = func(current scim.Resource) (scim.Resource, error) {
 		s.cancel()
 		return apply(current)
-	})
+	}
+	return s.Store.Update(ctx, id, change)
 }
 
 func TestCancelledRequest(t *testing.T) {
