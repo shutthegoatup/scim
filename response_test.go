@@ -77,6 +77,17 @@ func TestWriteError(t *testing.T) {
 	}
 }
 
+func TestDefaultLogger(t *testing.T) {
+	var log bytes.Buffer
+	defer slog.SetDefault(slog.Default())
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	h := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{scim.Users(failing{err: errors.New("lost connection")})}})
+	refuse(t, h, 500, "", "GET", "/Users/1", "")
+	if !strings.Contains(log.String(), "lost connection") {
+		t.Errorf("logged %q", &log)
+	}
+}
+
 func TestResponseHeaders(t *testing.T) {
 	h := newServer(t)
 	path := create(t, h, "/Users", `{"userName": "a"}`)
@@ -243,6 +254,7 @@ func TestMembersOfStruct(t *testing.T) {
 type selecting struct {
 	scimtest.Store
 	members map[string]bool
+	patches bool
 }
 
 func (s *selecting) note(call string, sel scim.Selection) {
@@ -266,6 +278,9 @@ func (s *selecting) Update(ctx context.Context, id string, sel scim.Selection, a
 
 func (s *selecting) Patch(_ context.Context, _ string, _ []scim.Operation, _ scim.IfMatch, sel scim.Selection) (scim.Resource, error) {
 	s.note("Patch", sel)
+	if s.patches {
+		return nil, nil
+	}
 	return nil, errors.ErrUnsupported
 }
 
@@ -287,6 +302,15 @@ func TestStoresGetTheSelection(t *testing.T) {
 			t.Errorf("%q: got %v, want %v", query, store.members, want)
 		}
 	}
+	// Nor does a Patcher that returns nothing get to choose.
+	reads := &selecting{members: map[string]bool{}, patches: true}
+	h2 := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{scim.Groups(reads)}})
+	other := create(t, h2, "/Groups", group)
+	must(t, h2, 200, "PATCH", other+"?attributes=displayName", op)
+	if reads.members["Get"] {
+		t.Error("Get after a Patch was asked for the members")
+	}
+
 	// A bulk response has nothing of the resources.
 	clear(store.members)
 	must(t, h, 200, "POST", "/Bulk", `{"Operations": [

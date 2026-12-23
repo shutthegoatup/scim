@@ -192,6 +192,7 @@ func TestNewHandlerErrors(t *testing.T) {
 		{`scim: resource type "Widget": the endpoint "" is not a slash and a name`, change(func(w *scim.ResourceType) { w.Endpoint = "" })},
 		{`scim: resource type "Widget": the endpoint "/a/{b}" is not a slash and a name`, change(func(w *scim.ResourceType) { w.Endpoint = "/a/{b}" })},
 		{`scim: resource type "Widget": the endpoint "/schemas" is taken`, change(func(w *scim.ResourceType) { w.Endpoint = "/schemas" })},
+		{`scim: resource type "Widget": the endpoint "/serviceConfiguration" is taken`, change(func(w *scim.ResourceType) { w.Endpoint = "/serviceConfiguration" })},
 		{`scim: resource type "Widget": schema "Widget": the ID is not a URN`, change(func(w *scim.ResourceType) { w.Schema.ID = "Widget" })},
 		{`scim: resource type "Widget": the schema "URN:EXAMPLE:2.0:WIDGET" is there twice`, change(func(w *scim.ResourceType) { w.Extensions[0].Schema.ID = "URN:EXAMPLE:2.0:WIDGET" })},
 		{`scim: resource type "Widget": the attribute "externalID" is common to all resources and is not declared`, attribute(scim.Attribute{Name: "externalID"})},
@@ -280,4 +281,16 @@ func TestDiscovery(t *testing.T) {
 		refuse(t, h, 403, "", "GET", `/Schemas?filter=id eq "x"`, "")
 		refuse(t, h, 403, "", "GET", `/ResourceTypes?filter=id eq "x"`, "")
 	})
+}
+
+func TestRequiredExtensionIsDiscovered(t *testing.T) {
+	for _, required := range []bool{true, false} {
+		w := widgets(newStore())
+		w.Extensions[0].Required = required
+		h := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{w}})
+		got := must(t, h, 200, "GET", "/ResourceTypes/Widget", "")["schemaExtensions"]
+		if want := []any{map[string]any{"schema": colorURN, "required": required}}; !reflect.DeepEqual(got, want) {
+			t.Errorf("got %v, want %v", got, want)
+		}
+	}
 }

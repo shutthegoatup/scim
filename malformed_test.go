@@ -2,6 +2,7 @@ package scim_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -232,6 +233,9 @@ func TestStringsThatDatabasesRefuse(t *testing.T) {
 			refuse(t, h, 404, "", method, "/Users/"+id, body)
 		}
 	}
+	unready := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{scim.Users(failing{err: errors.New("invalid byte sequence")})}})
+	refuse(t, unready, 404, "", "GET", "/Users/a%00b", "")
+	refuse(t, unready, 404, "", "GET", "/Users/a%ffb", "")
 	got := must(t, h, 200, "POST", "/Bulk", `{"Operations": [{"method": "DELETE", "path": "/Users/a%00b"}]}`)
 	if op := got["Operations"].([]any)[0].(map[string]any); op["status"] != "404" {
 		t.Errorf("got %v", op)

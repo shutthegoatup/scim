@@ -52,3 +52,23 @@ func TestStoreSorts(t *testing.T) {
 		}
 	}
 }
+
+// TestStorePassword checks that a change without a password keeps the one there is, and that
+// a client cannot see it.
+func TestStorePassword(t *testing.T) {
+	store := &scimtest.Store{}
+	created, err := store.Create(t.Context(), scim.Resource{"userName": "a", "password": "secret"}, scim.Selection{})
+	if err != nil || created["password"] != nil {
+		t.Fatalf("got %v, %v", created, err)
+	}
+	_, err = store.Update(t.Context(), created.ID(), scim.Selection{}, func(scim.Resource) (scim.Resource, error) {
+		return scim.Resource{"id": created.ID(), "userName": "b"}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := store.List(t.Context(), scim.Query{StartIndex: 1, Count: 1, Filter: filter.Compare{Attr: filter.Attr{Name: "password"}, Op: filter.Equal, Value: "secret"}})
+	if err != nil || page.Total != 1 || page.Resources[0]["userName"] != "b" || page.Resources[0]["password"] != nil {
+		t.Errorf("got %v, %v", page, err)
+	}
+}

@@ -152,7 +152,14 @@ func TestWorkIsLimited(t *testing.T) {
 		t.Errorf("%d operations ran, and the last one gave %v", len(ops), last)
 	}
 
-	// None of it is refused for a large resource alone.
+	got = must(t, h, 200, "POST", "/Bulk", `{"failOnErrors": 1, "Operations": [`+
+		repeat(200, same(`{"method": "PATCH", "path": "`+group+`", "data": {"Operations": [{"op": "replace", "path": "externalId", "value": "x"}]}}`))+`]}`)
+	if n := len(got["Operations"].([]any)); n < 5 || n == 200 {
+		t.Errorf("%d operations loaded the group", n)
+	}
+
+	// None of it is refused for a large resource alone, or for saying the same twice.
+	must(t, h, 200, "POST", "/Users/.search", `{"attributes": [`+repeat(900, same(`"emails[value eq \"1\"]"`))+`]}`)
 	must(t, h, 200, "PATCH", group, patchOps(`{"op": "add", "path": "members", "value": "new"}, {"op": "remove", "path": "members", "value": ["1", "2"]}, {"op": "replace", "path": "members[value eq \"3\"].display", "value": "Three"}`))
 	must(t, h, 200, "POST", "/Users/.search", names(400, `"emails.value", "x%d"`))
 }

@@ -124,6 +124,9 @@ func TestPatch(t *testing.T) {
 		{"ids are case-exact", group, `{"op": "remove", "path": "members[value eq \"2819C223\"]"}`, `{}`},
 		{"member's displayName", group, `{"op": "replace", "path": "members[value eq \"2819c223\"].displayName", "value": "Babs"}`,
 			`{"members": [{"$ref": "http://example.com/Users/2819c223", "value": "2819c223", "display": "Babs", "type": "User"}, {"value": "902c246b", "display": "Mandy Pepperidge"}]}`},
+		{"add types to a value without one", `{"label": "A", "parts": [{"value": "x"}]}`,
+			`{"op": "add", "path": "parts", "value": [{"value": "x", "type": "a"}, {"value": "x", "type": "b"}, {"value": "x"}]}`,
+			`{"parts": [{"value": "x", "type": "a"}, {"value": "x", "type": "b"}]}`},
 		{"add strings", widget, `{"op": "add", "path": "tags", "value": ["blue", "green"]}`, `{"tags": ["red", "Blue", "green"]}`},
 		{"remove a string by list", widget, `{"op": "remove", "path": "tags", "value": ["BLUE"]}`, `{"tags": ["red"]}`},
 		{"remove a string by filter", widget, `{"op": "remove", "path": "tags[value sw \"r\"]"}`, `{"tags": ["Blue"]}`},
@@ -250,6 +253,16 @@ func TestPatch(t *testing.T) {
 		if !strings.Contains(detail, "urn:example:2.0:Color:name is required") {
 			t.Errorf("detail %q", detail)
 		}
+	})
+	t.Run("refused filter that empties a required list", func(t *testing.T) {
+		users := scim.Users(newStore())
+		for i := range users.Schema.Attributes {
+			users.Schema.Attributes[i].Required = users.Schema.Attributes[i].Name == "emails"
+		}
+		h := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{users}})
+		path := create(t, h, "/Users", `{"userName": "a", "emails": ["a", "b"]}`)
+		unchanged(t, h, "mutability", "PATCH", path, patchOps(`{"op": "remove", "path": "emails[value pr]"}`))
+		must(t, h, 200, "PATCH", path, patchOps(`{"op": "remove", "path": "emails[value eq \"a\"]"}`))
 	})
 	t.Run("without a change", func(t *testing.T) {
 		path := createAny(t, h, group)
