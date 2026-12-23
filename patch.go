@@ -148,7 +148,8 @@ func (t *ResourceType) appendAttributes(ops []Operation, op Op, prefix string, a
 		if err != nil {
 			continue
 		}
-		if found, ok := t.resolve(p.Attr); !ok || found.attr == nil || found.readOnly() {
+		found, ok := t.resolve(p.Attr)
+		if !ok || found.attr == nil || found.readOnly() || found.urn != "" && p.Schema == "" {
 			continue
 		}
 		if ops, err = t.appendAtPath(ops, op, path, attrs[key]); err != nil {

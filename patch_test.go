@@ -67,7 +67,7 @@ func TestPatch(t *testing.T) {
 		{"remove ignores the value", user, `{"op": "remove", "path": "title", "value": "x"}`, `{"title": null}`},
 		{"remove what is not there", user, `{"op": "remove", "path": "nickName"}`, `{}`},
 		{"no path, null", user, `{"op": "add", "value": {"title": null}}`, `{"title": null}`},
-		{"no path, unknown and readOnly attributes", user, `{"op": "replace", "value": {"shoeSize": 9, "id": "x", "groups": [], "schemas": [], "meta": {}, "title": "Boss"}}`, `{"title": "Boss"}`},
+		{"no path, unknown and readOnly attributes", user, `{"op": "replace", "value": {"shoeSize": 9, "department": "x", "id": "x", "groups": [], "schemas": [], "meta": {}, "title": "Boss"}}`, `{"title": "Boss"}`},
 		{"no path, paths with filters", user, `{"op": "replace", "value": {"emails[type eq \"home\"].value": "new@jensen.org"}}`,
 			`{"emails": [{"value": "bjensen@example.com", "type": "work", "primary": true}, {"value": "new@jensen.org", "type": "home"}]}`},
 		{"no path, the core schema's URN", user, `{"op": "replace", "value": {"urn:ietf:params:scim:schemas:core:2.0:User": {"title": "Boss"}}}`, `{"title": "Boss"}`},
