@@ -74,14 +74,14 @@ const (
 
 // operationReader reads the operations of a PATCH request.
 type operationReader struct {
-	resourceType *ResourceType
+	resourceType *resourceType
 	limit        int
 	ops          []Operation
 }
 
 // operations reads the body of a PATCH request. The limit is on the operations that a client
 // sends and on those that they become.
-func (t *ResourceType) operations(body any, limit int) ([]Operation, error) {
+func (t *resourceType) operations(body any, limit int) ([]Operation, error) {
 	m, err := object(body, "The request")
 	if err != nil {
 		return nil, err

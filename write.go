@@ -9,7 +9,7 @@ import (
 
 // writeRequest is a request to create or change a resource, sent alone or in a bulk request.
 type writeRequest struct {
-	resourceType *ResourceType
+	resourceType *resourceType
 	base         string
 	id           string
 	body         any
@@ -28,19 +28,19 @@ type result struct {
 	resource Resource // nil for no body
 }
 
-func (h *handler) post(w http.ResponseWriter, r *http.Request, t *ResourceType) error {
+func (h *handler) post(w http.ResponseWriter, r *http.Request, t *resourceType) error {
 	return h.change(w, r, t, h.create)
 }
 
-func (h *handler) put(w http.ResponseWriter, r *http.Request, t *ResourceType) error {
+func (h *handler) put(w http.ResponseWriter, r *http.Request, t *resourceType) error {
 	return h.change(w, r, t, h.replace)
 }
 
-func (h *handler) patch(w http.ResponseWriter, r *http.Request, t *ResourceType) error {
+func (h *handler) patch(w http.ResponseWriter, r *http.Request, t *resourceType) error {
 	return h.change(w, r, t, h.modify)
 }
 
-func (h *handler) delete(w http.ResponseWriter, r *http.Request, t *ResourceType) error {
+func (h *handler) delete(w http.ResponseWriter, r *http.Request, t *resourceType) error {
 	id, err := checkID(r.PathValue("id"))
 	if err != nil {
 		return err
@@ -57,7 +57,7 @@ func ifMatch(r *http.Request) IfMatch {
 }
 
 func (h *handler) change(
-	w http.ResponseWriter, r *http.Request, t *ResourceType,
+	w http.ResponseWriter, r *http.Request, t *resourceType,
 	do func(context.Context, writeRequest) (result, error),
 ) error {
 	sel, _, err := t.params(r)

@@ -11,7 +11,7 @@ import (
 )
 
 // patch applies operations to a copy of a normalized resource.
-func (t *ResourceType) patch(ctx context.Context, b *budget, current Resource, ops []Operation) (Resource, error) {
+func (t *resourceType) patch(ctx context.Context, b *budget, current Resource, ops []Operation) (Resource, error) {
 	next := maps.Clone(current)
 	for _, o := range ops {
 		values := map[string]any(next)

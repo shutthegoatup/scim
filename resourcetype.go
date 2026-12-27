@@ -21,6 +21,10 @@ type ResourceType struct {
 	Store      Store
 }
 
+// resourceType has the methods by which the handler works with a ResourceType, which is itself
+// only configuration.
+type resourceType ResourceType
+
 // Extension adds a schema's attributes to a resource type. A resource holds them in an
 // object under the schema's URN.
 type Extension struct {
@@ -72,7 +76,7 @@ func (t target) searchable() bool {
 }
 
 // schema returns the target for a schema's URN.
-func (t *ResourceType) schema(urn string) (target, bool) {
+func (t *resourceType) schema(urn string) (target, bool) {
 	if strings.EqualFold(urn, t.Schema.ID) {
 		return target{all: t.Schema.Attributes}, true
 	}
@@ -86,7 +90,7 @@ func (t *ResourceType) schema(urn string) (target, bool) {
 
 // resolve finds what a name refers to. The URN may be followed by a dot, as Entra once
 // wrote it, which the filter package cannot tell from a sub-attribute's.
-func (t *ResourceType) resolve(a filter.Attr) (target, bool) {
+func (t *resourceType) resolve(a filter.Attr) (target, bool) {
 	if s, ok := t.schema(a.String()); ok {
 		return s, true
 	}

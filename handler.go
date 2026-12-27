@@ -60,7 +60,8 @@ type Config struct {
 
 type handler struct {
 	Config
-	mux *http.ServeMux
+	types []*resourceType // of Config.ResourceTypes
+	mux   *http.ServeMux
 }
 
 // NewHandler returns a handler for SCIM requests. It serves paths such as /Users and
@@ -91,8 +92,9 @@ func NewHandler(cfg Config) (http.Handler, error) {
 	h.route("/Schemas/{id}", methods{"GET": h.getSchema})
 	h.route("/Bulk", methods{"POST": h.bulk})
 	for i := range h.ResourceTypes {
-		t := &h.ResourceTypes[i]
-		on := func(f func(http.ResponseWriter, *http.Request, *ResourceType) error) endpoint {
+		t := (*resourceType)(&h.ResourceTypes[i])
+		h.types = append(h.types, t)
+		on := func(f func(http.ResponseWriter, *http.Request, *resourceType) error) endpoint {
 			return func(w http.ResponseWriter, r *http.Request) error { return f(w, r, t) }
 		}
 		h.route(t.Endpoint, methods{"GET": on(h.list), "POST": on(h.post)})
@@ -184,7 +186,7 @@ func (h *handler) baseURL(r *http.Request) string {
 	return u.String()
 }
 
-func location(base string, t *ResourceType, id string) string {
+func location(base string, t *resourceType, id string) string {
 	return base + t.Endpoint + "/" + url.PathEscape(id)
 }
 

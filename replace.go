@@ -7,7 +7,7 @@ import (
 
 // replace returns the resource that a PUT makes of current: next, with what clients cannot
 // change taken from current.
-func (t *ResourceType) replace(current, next Resource) (Resource, error) {
+func (t *resourceType) replace(current, next Resource) (Resource, error) {
 	next = maps.Clone(next)
 	keepBooleans(current, next, t.Schema.Attributes)
 	if err := keep(current, next, "", commonAttributes); err != nil {

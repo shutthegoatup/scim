@@ -27,15 +27,15 @@ func fromStore(stored Resource) (Resource, error) {
 }
 
 type presenter struct {
-	h         *handler
+	types     []*resourceType
 	base      string
 	selection Selection
 }
 
 // present shapes a normalized resource for a client: what the selection includes, in the
 // schemas' terms, with what the handler supplies itself.
-func (h *handler) present(base string, t *ResourceType, r Resource, sel Selection) Resource {
-	p := presenter{h: h, base: base, selection: sel}
+func (h *handler) present(base string, t *resourceType, r Resource, sel Selection) Resource {
+	p := presenter{types: h.types, base: base, selection: sel}
 	meta := map[string]any{}
 	if m, ok := r["meta"].(map[string]any); ok {
 		meta = maps.Clone(m)
@@ -60,7 +60,7 @@ func (h *handler) present(base string, t *ResourceType, r Resource, sel Selectio
 }
 
 // schemas lists the schemas whose attributes a resource has.
-func (t *ResourceType) schemas(r Resource) []any {
+func (t *resourceType) schemas(r Resource) []any {
 	ids := []any{t.Schema.ID}
 	for _, e := range t.Extensions {
 		if ext, _ := r[e.Schema.ID].(map[string]any); len(ext) > 0 || e.Required {
@@ -146,9 +146,9 @@ func (p presenter) subPicker(urn string, a *Attribute) func(v any) any {
 // the types by its "value", or nil if it cannot tell which. It believes a "type" only where
 // there is a choice: that of a user's group says something else.
 func (p presenter) reference(types []string) func(m map[string]any) any {
-	var served []*ResourceType
-	for i := range p.h.ResourceTypes {
-		if t := &p.h.ResourceTypes[i]; slices.Contains(types, t.Name) {
+	var served []*resourceType
+	for _, t := range p.types {
+		if slices.Contains(types, t.Name) {
 			served = append(served, t)
 		}
 	}

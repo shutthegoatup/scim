@@ -253,13 +253,13 @@ func (b *bulkRequest) resolve(s string) string {
 }
 
 // target returns the resource type and id that an operation's path names.
-func (b *bulkRequest) target(op *bulkOperation) (t *ResourceType, id string, ok bool) {
+func (b *bulkRequest) target(op *bulkOperation) (t *resourceType, id string, ok bool) {
 	endpoint, id, ok := splitPath(op.path)
 	if !ok {
 		return nil, "", false
 	}
-	for i := range b.h.ResourceTypes {
-		if t := &b.h.ResourceTypes[i]; t.Endpoint == endpoint {
+	for _, t := range b.h.types {
+		if t.Endpoint == endpoint {
 			return t, b.resolve(id), true
 		}
 	}

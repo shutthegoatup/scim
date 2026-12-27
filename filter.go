@@ -12,6 +12,10 @@ import (
 // ParseFilter parses a filter and checks it against the schemas, giving the form that
 // [Query] documents. It lets a host test how its store translates filters.
 func (t *ResourceType) ParseFilter(s string) (filter.Expr, error) {
+	return (*resourceType)(t).parseFilter(s)
+}
+
+func (t *resourceType) parseFilter(s string) (filter.Expr, error) {
 	e, err := filter.Parse(s)
 	if err != nil {
 		return nil, syntaxError(TypeInvalidFilter, "filter", err)
@@ -19,12 +23,12 @@ func (t *ResourceType) ParseFilter(s string) (filter.Expr, error) {
 	return t.checkFilter(e)
 }
 
-func (t *ResourceType) checkFilter(e filter.Expr) (filter.Expr, error) {
+func (t *resourceType) checkFilter(e filter.Expr) (filter.Expr, error) {
 	return checkFilter(e, t.resolve, t.checkValueFilter)
 }
 
 // checkValueFilter checks the filter in a value path of an attribute.
-func (t *ResourceType) checkValueFilter(attr *Attribute, e filter.Expr) (filter.Expr, error) {
+func (t *resourceType) checkValueFilter(attr *Attribute, e filter.Expr) (filter.Expr, error) {
 	resolve := func(a filter.Attr) (target, bool) {
 		if a.Schema != "" || a.Sub != "" {
 			return target{}, false

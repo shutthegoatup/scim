@@ -9,7 +9,7 @@ import (
 
 // Selection is the set of attributes a client asked for. The zero Selection has them all.
 type Selection struct {
-	resourceType *ResourceType
+	resourceType *resourceType
 	// only is nil unless the client named attributes to return, which may be none that exist.
 	only    []filter.Path
 	exclude []filter.Path
@@ -106,7 +106,7 @@ const maxTerms = 10
 
 // selection resolves the attributes and excludedAttributes of a request. Names that the
 // schemas don't have are left out.
-func (t *ResourceType) selection(only, exclude []filter.Path) (Selection, error) {
+func (t *resourceType) selection(only, exclude []filter.Path) (Selection, error) {
 	s := Selection{resourceType: t}
 	var err error
 	if only != nil {
@@ -135,7 +135,7 @@ func (s Selection) terms() int {
 	return n
 }
 
-func (t *ResourceType) appendPaths(paths, add []filter.Path) ([]filter.Path, error) {
+func (t *resourceType) appendPaths(paths, add []filter.Path) ([]filter.Path, error) {
 	seen := map[string]bool{}
 	include := func(p filter.Path) {
 		if s := p.String(); !seen[s] {

@@ -17,7 +17,7 @@ import (
 
 // read checks the resource in the body of a POST or PUT and returns it with the schemas'
 // names and types. ReadOnly and unknown attributes are left out.
-func (t *ResourceType) read(body any) (Resource, error) {
+func (t *resourceType) read(body any) (Resource, error) {
 	in, err := object(body, "The resource")
 	if err != nil {
 		return nil, err
@@ -34,7 +34,7 @@ func (t *ResourceType) read(body any) (Resource, error) {
 
 // readObject reads the members of the body, or of a schema's object in it, for which prefix
 // is the schema's URN and a colon.
-func (t *ResourceType) readObject(r Resource, seen names, prefix string, in map[string]any) error {
+func (t *resourceType) readObject(r Resource, seen names, prefix string, in map[string]any) error {
 	for _, key := range sortedKeys(in) {
 		found, path, ok := t.key(prefix, key)
 		if !ok || path.Filter != nil || found.sub != nil && found.attr.MultiValued {
@@ -66,7 +66,7 @@ func (t *ResourceType) readObject(r Resource, seen names, prefix string, in map[
 // key finds what a member of a resource, or of a PATCH operation's value, refers to: an
 // attribute, a schema whose attributes the member holds, or, as Entra has it in a PATCH, a
 // path. It reports false for what is to be ignored, unknown and ReadOnly attributes.
-func (t *ResourceType) key(prefix, key string) (target, filter.Path, bool) {
+func (t *resourceType) key(prefix, key string) (target, filter.Path, bool) {
 	if s, ok := t.schema(key); ok && prefix == "" {
 		return s, filter.Path{}, true
 	}
@@ -83,7 +83,7 @@ func (t *ResourceType) key(prefix, key string) (target, filter.Path, bool) {
 }
 
 // nameOf returns the name of a target that may be a schema.
-func (t *ResourceType) nameOf(found target) string {
+func (t *resourceType) nameOf(found target) string {
 	if found.attr == nil {
 		return cmp.Or(found.urn, t.Schema.ID)
 	}
@@ -365,7 +365,7 @@ func (a *Attribute) subKeys(name string, in map[string]any) ([]string, error) {
 
 // missing returns the names of required attributes that a resource has no value for. The
 // values of multi-valued attributes are checked when they are read or changed.
-func (t *ResourceType) missing(r Resource) []string {
+func (t *resourceType) missing(r Resource) []string {
 	names := missing(r, "", t.Schema.Attributes)
 	for _, e := range t.Extensions {
 		ext, ok := r[e.Schema.ID].(map[string]any)

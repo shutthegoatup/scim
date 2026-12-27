@@ -13,7 +13,7 @@ import (
 	"github.com/shutthegoatup/scim/filter"
 )
 
-func (h *handler) get(w http.ResponseWriter, r *http.Request, t *ResourceType) error {
+func (h *handler) get(w http.ResponseWriter, r *http.Request, t *resourceType) error {
 	sel, _, err := t.params(r)
 	if err != nil {
 		return err
@@ -41,7 +41,7 @@ func (h *handler) get(w http.ResponseWriter, r *http.Request, t *ResourceType) e
 	return writeJSON(w, http.StatusOK, h.present(base, t, stored, sel), "Location", loc, "ETag", tag)
 }
 
-func (h *handler) list(w http.ResponseWriter, r *http.Request, t *ResourceType) error {
+func (h *handler) list(w http.ResponseWriter, r *http.Request, t *resourceType) error {
 	sel, params, err := t.params(r)
 	if err != nil {
 		return err
@@ -69,7 +69,7 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request, t *ResourceType) 
 	return h.query(w, r, t, sel, m)
 }
 
-func (h *handler) search(w http.ResponseWriter, r *http.Request, t *ResourceType) error {
+func (h *handler) search(w http.ResponseWriter, r *http.Request, t *resourceType) error {
 	body, err := readJSON(r)
 	if err != nil {
 		return err
@@ -104,7 +104,7 @@ func (h *handler) search(w http.ResponseWriter, r *http.Request, t *ResourceType
 
 // query answers a search. Its parameters are those of a SearchRequest, wherever the client
 // put them.
-func (h *handler) query(w http.ResponseWriter, r *http.Request, t *ResourceType, sel Selection, m map[string]any) error {
+func (h *handler) query(w http.ResponseWriter, r *http.Request, t *resourceType, sel Selection, m map[string]any) error {
 	start, err1 := memberOr[int64](m, "startIndex", 1)
 	count, err2 := memberOr(m, "count", int64(h.MaxResults))
 	sortBy, err3 := memberOr(m, "sortBy", "")
@@ -124,7 +124,7 @@ func (h *handler) query(w http.ResponseWriter, r *http.Request, t *ResourceType,
 		if !ok {
 			return badRequest(TypeInvalidFilter, "The filter is not a string")
 		}
-		if q.Filter, err = t.ParseFilter(text); err != nil {
+		if q.Filter, err = t.parseFilter(text); err != nil {
 			return err
 		}
 	}
@@ -174,7 +174,7 @@ func memberNames(m map[string]any, name string) ([]filter.Path, error) {
 	return paths, nil
 }
 
-func (t *ResourceType) sortBy(name string) (filter.Attr, error) {
+func (t *resourceType) sortBy(name string) (filter.Attr, error) {
 	p, err := filter.ParsePath(name)
 	if err != nil {
 		return filter.Attr{}, syntaxError(TypeInvalidPath, "sortBy", err)
@@ -191,7 +191,7 @@ func (t *ResourceType) sortBy(name string) (filter.Attr, error) {
 }
 
 // params reads the query, and from it which attributes to return.
-func (t *ResourceType) params(r *http.Request) (Selection, url.Values, error) {
+func (t *resourceType) params(r *http.Request) (Selection, url.Values, error) {
 	// r.URL.Query leaves out what it cannot parse. A filter lost so would match everything.
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {

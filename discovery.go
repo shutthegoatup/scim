@@ -25,7 +25,7 @@ type AuthenticationScheme struct {
 
 func (h *handler) serviceProviderConfig(w http.ResponseWriter, r *http.Request) error {
 	supported := func(yes bool) map[string]any { return map[string]any{"supported": yes} }
-	changePassword := slices.ContainsFunc(h.ResourceTypes, func(t ResourceType) bool {
+	changePassword := slices.ContainsFunc(h.types, func(t *resourceType) bool {
 		a := find(t.Schema.Attributes, "password")
 		return a != nil && a.Mutability != ReadOnly
 	})
@@ -59,7 +59,7 @@ func (h *handler) serviceProviderConfig(w http.ResponseWriter, r *http.Request) 
 	return writeJSON(w, http.StatusOK, doc, "Location", location)
 }
 
-func (t *ResourceType) document(base string) map[string]any {
+func (t *resourceType) document(base string) map[string]any {
 	doc := map[string]any{
 		"schemas":  []any{resourceTypeURN},
 		"id":       t.Name,
@@ -98,9 +98,9 @@ func (s *Schema) document(base string) map[string]any {
 }
 
 func (h *handler) resourceTypes(base string) []any {
-	docs := make([]any, len(h.ResourceTypes))
-	for i := range h.ResourceTypes {
-		docs[i] = h.ResourceTypes[i].document(base)
+	docs := make([]any, len(h.types))
+	for i, t := range h.types {
+		docs[i] = t.document(base)
 	}
 	return docs
 }
@@ -115,8 +115,7 @@ func (h *handler) schemas(base string) []any {
 			docs = append(docs, s.document(base))
 		}
 	}
-	for i := range h.ResourceTypes {
-		t := &h.ResourceTypes[i]
+	for _, t := range h.types {
 		add(&t.Schema)
 		for j := range t.Extensions {
 			add(&t.Extensions[j].Schema)
