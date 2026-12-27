@@ -1,6 +1,10 @@
-package scim
+package resources
 
-import "time"
+import (
+	"time"
+
+	"github.com/shutthegoatup/scim"
+)
 
 // UserSchemaID and the others are the URNs of the schemas in RFC 7643 §8.7.1.
 const (
@@ -11,22 +15,22 @@ const (
 
 // Users returns the RFC's User with its enterprise extension, at /Users. Each call returns
 // one that shares nothing with the others, so the host may change it.
-func Users(store Store) ResourceType {
-	return ResourceType{
+func Users(store scim.Store) scim.ResourceType {
+	return scim.ResourceType{
 		Name:        "User",
 		Description: "User Account",
 		Endpoint:    "/Users",
 		Schema:      UserSchema(),
-		Extensions:  []Extension{{Schema: EnterpriseUserSchema()}},
+		Extensions:  []scim.Extension{{Schema: EnterpriseUserSchema()}},
 		Store:       store,
 	}
 }
 
 // UserSchema returns the schema of RFC 7643 §4.1.
-func UserSchema() Schema {
-	return Schema{ID: UserSchemaID, Name: "User", Description: "User Account", Attributes: []Attribute{
-		{Name: "userName", Required: true, Uniqueness: UniqueServer, Description: "The name the user is known by to the service, unique among its users. Often an email address."},
-		{Name: "name", Type: Complex, Description: "The parts of the user's name.", SubAttributes: []Attribute{
+func UserSchema() scim.Schema {
+	return scim.Schema{ID: UserSchemaID, Name: "User", Description: "User Account", Attributes: []scim.Attribute{
+		{Name: "userName", Required: true, Uniqueness: scim.UniqueServer, Description: "The name the user is known by to the service, unique among its users. Often an email address."},
+		{Name: "name", Type: scim.Complex, Description: "The parts of the user's name.", SubAttributes: []scim.Attribute{
 			{Name: "formatted", Description: "The full name, as it is displayed."},
 			{Name: "familyName", Description: "The family name, or last name in most Western languages."},
 			{Name: "givenName", Description: "The given name, or first name in most Western languages."},
@@ -36,19 +40,19 @@ func UserSchema() Schema {
 		}},
 		{Name: "displayName", Description: "The user's name for display."},
 		{Name: "nickName", Description: "What the user is called in daily life."},
-		{Name: "profileUrl", Type: Reference, ReferenceTypes: []string{"external"}, Description: "The URL of the user's profile page."},
+		{Name: "profileUrl", Type: scim.Reference, ReferenceTypes: []string{"external"}, Description: "The URL of the user's profile page."},
 		{Name: "title", Description: "The user's job title."},
 		{Name: "userType", Description: "How the user relates to the organization, such as 'Employee' or 'Contractor'."},
 		{Name: "preferredLanguage", Description: "The language the user prefers, as in an Accept-Language header."},
 		{Name: "locale", Description: "The locale for formatting dates, numbers and currency, such as 'en-US'."},
 		{Name: "timezone", Description: "The user's IANA time zone, such as 'America/Los_Angeles'."},
-		{Name: "active", Type: Boolean, Description: "Whether the user may use the service."},
-		{Name: "password", Mutability: WriteOnly, Returned: ReturnedNever, Description: "A password to set. It is never returned."},
-		plural("emails", "Email addresses.", Attribute{}, "work", "home", "other"),
-		plural("phoneNumbers", "Phone numbers.", Attribute{}, "work", "home", "mobile", "fax", "pager", "other"),
-		plural("ims", "Instant messaging addresses.", Attribute{}, "aim", "gtalk", "icq", "xmpp", "msn", "skype", "qq", "yahoo"),
-		plural("photos", "URLs of photos.", Attribute{Type: Reference, ReferenceTypes: []string{"external"}}, "photo", "thumbnail"),
-		{Name: "addresses", Type: Complex, MultiValued: true, Description: "Postal addresses.", SubAttributes: []Attribute{
+		{Name: "active", Type: scim.Boolean, Description: "Whether the user may use the service."},
+		{Name: "password", Mutability: scim.WriteOnly, Returned: scim.ReturnedNever, Description: "A password to set. It is never returned."},
+		plural("emails", "Email addresses.", scim.Attribute{}, "work", "home", "other"),
+		plural("phoneNumbers", "Phone numbers.", scim.Attribute{}, "work", "home", "mobile", "fax", "pager", "other"),
+		plural("ims", "Instant messaging addresses.", scim.Attribute{}, "aim", "gtalk", "icq", "xmpp", "msn", "skype", "qq", "yahoo"),
+		plural("photos", "URLs of photos.", scim.Attribute{Type: scim.Reference, ReferenceTypes: []string{"external"}}, "photo", "thumbnail"),
+		{Name: "addresses", Type: scim.Complex, MultiValued: true, Description: "Postal addresses.", SubAttributes: []scim.Attribute{
 			{Name: "formatted", Description: "The full address, as on a label."},
 			{Name: "streetAddress", Description: "The street, house number and the like."},
 			{Name: "locality", Description: "The city."},
@@ -56,43 +60,43 @@ func UserSchema() Schema {
 			{Name: "postalCode", Description: "The postal code."},
 			{Name: "country", Description: "The country."},
 			{Name: "type", CanonicalValues: []string{"work", "home", "other"}, Description: "What the address is for."},
-			{Name: "primary", Type: Boolean, Description: "Whether this is the preferred one. At most one is."},
+			{Name: "primary", Type: scim.Boolean, Description: "Whether this is the preferred one. At most one is."},
 		}},
-		{Name: "groups", Type: Complex, MultiValued: true, Mutability: ReadOnly, Description: "The groups the user is in. They are changed through the groups.", SubAttributes: []Attribute{
-			{Name: "value", CaseExact: true, Mutability: ReadOnly, Description: "The group's id."},
-			{Name: "$ref", Type: Reference, ReferenceTypes: []string{"Group"}, Mutability: ReadOnly, Description: "The group's URL."},
-			{Name: "display", Mutability: ReadOnly, Description: "The group's name."},
-			{Name: "type", CanonicalValues: []string{"direct", "indirect"}, Mutability: ReadOnly, Description: "Whether the user is in the group itself or in one within it."},
+		{Name: "groups", Type: scim.Complex, MultiValued: true, Mutability: scim.ReadOnly, Description: "The groups the user is in. They are changed through the groups.", SubAttributes: []scim.Attribute{
+			{Name: "value", CaseExact: true, Mutability: scim.ReadOnly, Description: "The group's id."},
+			{Name: "$ref", Type: scim.Reference, ReferenceTypes: []string{"Group"}, Mutability: scim.ReadOnly, Description: "The group's URL."},
+			{Name: "display", Mutability: scim.ReadOnly, Description: "The group's name."},
+			{Name: "type", CanonicalValues: []string{"direct", "indirect"}, Mutability: scim.ReadOnly, Description: "Whether the user is in the group itself or in one within it."},
 		}},
-		plural("entitlements", "Things the user has a right to.", Attribute{}),
-		plural("roles", "The user's roles.", Attribute{}),
-		plural("x509Certificates", "The user's certificates.", Attribute{Type: Binary}),
+		plural("entitlements", "Things the user has a right to.", scim.Attribute{}),
+		plural("roles", "The user's roles.", scim.Attribute{}),
+		plural("x509Certificates", "The user's certificates.", scim.Attribute{Type: scim.Binary}),
 	}}
 }
 
 // plural returns a multi-valued attribute with the sub-attributes most of them have.
-func plural(name, description string, value Attribute, types ...string) Attribute {
+func plural(name, description string, value scim.Attribute, types ...string) scim.Attribute {
 	value.Name, value.Description = "value", "The value itself."
-	return Attribute{Name: name, Type: Complex, MultiValued: true, Description: description, SubAttributes: []Attribute{
+	return scim.Attribute{Name: name, Type: scim.Complex, MultiValued: true, Description: description, SubAttributes: []scim.Attribute{
 		value,
 		{Name: "display", Description: "The value for display."},
 		{Name: "type", CanonicalValues: types, Description: "What the value is for."},
-		{Name: "primary", Type: Boolean, Description: "Whether this is the preferred one. At most one is."},
+		{Name: "primary", Type: scim.Boolean, Description: "Whether this is the preferred one. At most one is."},
 	}}
 }
 
 // EnterpriseUserSchema returns the schema of the extension in RFC 7643 §4.3.
-func EnterpriseUserSchema() Schema {
-	return Schema{ID: EnterpriseUserSchemaID, Name: "EnterpriseUser", Description: "Enterprise User", Attributes: []Attribute{
+func EnterpriseUserSchema() scim.Schema {
+	return scim.Schema{ID: EnterpriseUserSchemaID, Name: "EnterpriseUser", Description: "Enterprise User", Attributes: []scim.Attribute{
 		{Name: "employeeNumber", Description: "The number or code the organization gave the person."},
 		{Name: "costCenter", Description: "The name of a cost center."},
 		{Name: "organization", Description: "The name of an organization."},
 		{Name: "division", Description: "The name of a division."},
 		{Name: "department", Description: "The name of a department."},
-		{Name: "manager", Type: Complex, Description: "The user's manager.", SubAttributes: []Attribute{
+		{Name: "manager", Type: scim.Complex, Description: "The user's manager.", SubAttributes: []scim.Attribute{
 			{Name: "value", CaseExact: true, Description: "The id of the manager's User."},
-			{Name: "$ref", Type: Reference, ReferenceTypes: []string{"User"}, Mutability: ReadOnly, Description: "The URL of the manager's User."},
-			{Name: "displayName", Mutability: ReadOnly, Description: "The manager's displayName."},
+			{Name: "$ref", Type: scim.Reference, ReferenceTypes: []string{"User"}, Mutability: scim.ReadOnly, Description: "The URL of the manager's User."},
+			{Name: "displayName", Mutability: scim.ReadOnly, Description: "The manager's displayName."},
 		}},
 	}}
 }

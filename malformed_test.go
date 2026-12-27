@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/shutthegoatup/scim"
+	"github.com/shutthegoatup/scim/resources"
 	"github.com/shutthegoatup/scim/scimtest"
 )
 
@@ -127,7 +128,7 @@ func TestRemovedByValue(t *testing.T) {
 
 // TestCreatedValues checks what an operation may put in a value that its filter did not find.
 func TestCreatedValues(t *testing.T) {
-	users := scim.Users(newStore())
+	users := resources.Users(newStore())
 	for i := range users.Schema.Attributes {
 		if a := &users.Schema.Attributes[i]; a.Name == "emails" {
 			a.SubAttributes = append(a.SubAttributes, scim.Attribute{Name: "verified", Type: scim.Boolean, Mutability: scim.ReadOnly})
@@ -151,7 +152,7 @@ func TestCreatedValues(t *testing.T) {
 func TestTwoSpellings(t *testing.T) {
 	h := newServer(t)
 	user := create(t, h, "/Users", fullUser)
-	const core = scim.UserSchemaID
+	const core = resources.UserSchemaID
 	for _, attrs := range []string{
 		`"active": false, "ACTIVE": true`,
 		`"active": false, "` + core + `:active": true`,
@@ -248,7 +249,7 @@ func TestStringsThatDatabasesRefuse(t *testing.T) {
 			refuse(t, h, 404, "", method, "/Users/"+id, body)
 		}
 	}
-	unready := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{scim.Users(failing{err: errors.New("invalid byte sequence")})}})
+	unready := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{resources.Users(failing{err: errors.New("invalid byte sequence")})}})
 	refuse(t, unready, 404, "", "GET", "/Users/a%00b", "")
 	refuse(t, unready, 404, "", "GET", "/Users/a%ffb", "")
 	got := must(t, h, 200, "POST", "/Bulk", `{"Operations": [{"method": "DELETE", "path": "/Users/a%00b"}]}`)
@@ -275,7 +276,7 @@ func (s *annotating) Create(ctx context.Context, r scim.Resource, sel scim.Selec
 // TestReadOnlyDetails checks that what the server says of a value stays with it, and goes
 // with it.
 func TestReadOnlyDetails(t *testing.T) {
-	users := scim.Users(&annotating{})
+	users := resources.Users(&annotating{})
 	for i := range users.Schema.Attributes {
 		if a := &users.Schema.Attributes[i]; a.Name == "emails" {
 			a.SubAttributes = append(a.SubAttributes, scim.Attribute{Name: "verified", Type: scim.Boolean, Mutability: scim.ReadOnly})

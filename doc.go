@@ -3,12 +3,12 @@
 // application's users and groups.
 //
 // [NewHandler] returns an [http.Handler] for the resource types it is given, each with a
-// [Store] that the host implements over its own database. [Users] and [Groups] describe the
-// RFC's User, with its enterprise extension, and Group; a host may change them, or describe
-// types of its own.
+// [Store] that the host implements over its own database. Package
+// [github.com/shutthegoatup/scim/resources] has the RFC's User, with its enterprise extension,
+// and Group; a host may change them, or describe types of its own.
 //
 //	h, err := scim.NewHandler(scim.Config{
-//		ResourceTypes: []scim.ResourceType{scim.Users(users), scim.Groups(groups)},
+//		ResourceTypes: []scim.ResourceType{resources.Users(users), resources.Groups(groups)},
 //	})
 //
 // The handler parses and checks requests, applies PATCH operations, and shapes responses, so

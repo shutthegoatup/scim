@@ -9,10 +9,11 @@ import (
 	"testing"
 
 	"github.com/shutthegoatup/scim"
+	"github.com/shutthegoatup/scim/resources"
 	"github.com/shutthegoatup/scim/scimtest"
 )
 
-const enterprise = scim.EnterpriseUserSchemaID
+const enterprise = resources.EnterpriseUserSchemaID
 
 func send(t testing.TB, h http.Handler, method, target, body string, header ...string) *httptest.ResponseRecorder {
 	t.Helper()
@@ -134,7 +135,7 @@ func create(t testing.TB, h http.Handler, endpoint, body string) string {
 func newStore() scim.Store { return &scimtest.Store{} }
 
 func resourceTypes() []scim.ResourceType {
-	return []scim.ResourceType{scim.Users(newStore()), scim.Groups(newStore())}
+	return []scim.ResourceType{resources.Users(newStore()), resources.Groups(newStore())}
 }
 
 // createAny creates a user, group or widget, whichever body is.

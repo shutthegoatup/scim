@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/shutthegoatup/scim"
+	"github.com/shutthegoatup/scim/resources"
 	"github.com/shutthegoatup/scim/scimtest"
 )
 
@@ -67,7 +68,7 @@ func TestWorkIsLimited(t *testing.T) {
 	refuse(t, h, 400, "invalidValue", "POST", "/Users/.search", names(1001, `"x%d"`))
 	refuse(t, h, 400, "invalidValue", "POST", "/Users/.search", `{"attributes": ["`+repeat(1001, object(`x%d`))+`"]}`)
 	refuse(t, h, 400, "tooMany", "POST", "/Users/.search", names(11, `"emails[value eq \"x%d\"]"`))
-	many := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{scim.Users(&repeating{Store: newStore(), n: 100})}})
+	many := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{resources.Users(&repeating{Store: newStore(), n: 100})}})
 	create(t, many, "/Users", `{"userName": "u", "emails": [`+repeat(n, object(`{"value": "%d"}`))+`]}`)
 	refuse(t, many, 400, "tooMany", "POST", "/Users/.search", names(10, `"emails[value eq \"x%d\"]"`))
 	must(t, h, 200, "POST", "/Users/.search", names(10, `"emails[value eq \"x%d\"]"`))
@@ -123,7 +124,7 @@ func (s *cancelling) Update(ctx context.Context, id string, change scim.Change) 
 func TestCancelledRequest(t *testing.T) {
 	var logged bytes.Buffer
 	store := &cancelling{}
-	h := newHandler(t, scim.Config{MaxBulkOperations: 10, Logger: slog.New(slog.NewTextHandler(&logged, nil)), ResourceTypes: []scim.ResourceType{scim.Groups(store)}})
+	h := newHandler(t, scim.Config{MaxBulkOperations: 10, Logger: slog.New(slog.NewTextHandler(&logged, nil)), ResourceTypes: []scim.ResourceType{resources.Groups(store)}})
 	path := create(t, h, "/Groups", `{"displayName": "G"}`)
 	op := patchOps(`{"op": "add", "path": "members", "value": "a"}`)
 	for _, target := range []struct {

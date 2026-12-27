@@ -55,7 +55,7 @@ type Operation struct {
 	target target
 }
 
-// Decode stores Value in v, such as a pointer to a []Member for members added to a group.
+// Decode stores Value in v, such as a pointer to a []resources.Member for members added to a group.
 func (o Operation) Decode(v any) error { return decode(o.Value, v) }
 
 // Op is what a PATCH operation does.

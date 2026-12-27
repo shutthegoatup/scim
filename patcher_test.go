@@ -8,6 +8,7 @@ import (
 
 	"github.com/shutthegoatup/scim"
 	"github.com/shutthegoatup/scim/filter"
+	"github.com/shutthegoatup/scim/resources"
 )
 
 // patcher is a store that keeps the operations it is given.
@@ -27,7 +28,7 @@ func (p *patcher) Patch(_ context.Context, _ string, ops []scim.Operation, match
 // TestPatcherOperations checks the forms that Operation documents.
 func TestPatcherOperations(t *testing.T) {
 	store := &patcher{}
-	h := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{scim.Users(store), scim.Groups(store)}})
+	h := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{resources.Users(store), resources.Groups(store)}})
 	for _, tc := range []struct {
 		path, ops string
 		want      []string // op and path
@@ -107,7 +108,7 @@ func TestPatcherOperations(t *testing.T) {
 func TestPatcherResults(t *testing.T) {
 	const op = `{"op": "replace", "path": "displayName", "value": "H"}`
 	store := &patcher{Store: newStore()}
-	h := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{scim.Groups(store)}})
+	h := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{resources.Groups(store)}})
 	path := create(t, h, "/Groups", `{"displayName": "G"}`)
 
 	w := send(t, h, "PATCH", path, patchOps(op))

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/shutthegoatup/scim"
+	"github.com/shutthegoatup/scim/resources"
 	"github.com/shutthegoatup/scim/scimtest"
 )
 
@@ -129,7 +130,7 @@ func FuzzPatcher(f *testing.F) {
 		request := patchOps(strings.Join(ops, ", "))
 
 		types := func(store scim.Store) []scim.ResourceType {
-			return []scim.ResourceType{scim.Users(store), scim.Groups(store), widgets(store)}
+			return []scim.ResourceType{resources.Users(store), resources.Groups(store), widgets(store)}
 		}
 		run := func(h http.Handler) (status int, before, after map[string]any) {
 			path := create(t, h, pc.endpoint, pc.body)

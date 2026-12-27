@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/shutthegoatup/scim"
+	"github.com/shutthegoatup/scim/resources"
 	"github.com/shutthegoatup/scim/scimtest"
 )
 
@@ -61,7 +62,7 @@ func (p *titles) Get(ctx context.Context, id string, sel scim.Selection) (scim.R
 
 func usersIn(t *testing.T, store scim.Store, log *bytes.Buffer) http.Handler {
 	return newHandler(t, scim.Config{
-		MaxBulkOperations: 10, Logger: slog.New(slog.NewTextHandler(log, nil)), ResourceTypes: []scim.ResourceType{scim.Users(store)},
+		MaxBulkOperations: 10, Logger: slog.New(slog.NewTextHandler(log, nil)), ResourceTypes: []scim.ResourceType{resources.Users(store)},
 	})
 }
 
@@ -193,7 +194,7 @@ func TestSavedButNotRead(t *testing.T) {
 // the others.
 func TestBulkDetailThatIsNotUTF8(t *testing.T) {
 	store := &patcher{Store: newStore(), err: &scim.Error{Status: 400, Detail: "caf\xe9"}}
-	h := newHandler(t, scim.Config{MaxBulkOperations: 10, ResourceTypes: []scim.ResourceType{scim.Groups(store)}})
+	h := newHandler(t, scim.Config{MaxBulkOperations: 10, ResourceTypes: []scim.ResourceType{resources.Groups(store)}})
 	ops := sendBulk(t, h, `{"Operations": [
 		{"method": "POST", "path": "/Groups", "bulkId": "g", "data": {"displayName": "G"}},
 		{"method": "PATCH", "path": "/Groups/bulkId:g", "data": {"Operations": [{"op": "add", "path": "externalId", "value": "x"}]}}]}`)

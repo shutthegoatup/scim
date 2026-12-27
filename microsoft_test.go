@@ -13,14 +13,15 @@ import (
 	"time"
 
 	"github.com/shutthegoatup/scim"
+	"github.com/shutthegoatup/scim/resources"
 	"github.com/shutthegoatup/scim/scimtest"
 )
 
 func newServer(t testing.TB) http.Handler {
 	t.Helper()
 	return newHandler(t, scim.Config{Sort: true, ETag: true, MaxBulkOperations: 1000, ResourceTypes: []scim.ResourceType{
-		scim.Users(&scimtest.Store{Unique: "userName"}),
-		scim.Groups(&scimtest.Store{}),
+		resources.Users(&scimtest.Store{Unique: "userName"}),
+		resources.Groups(&scimtest.Store{}),
 	}})
 }
 
@@ -64,7 +65,7 @@ func TestMicrosoftCollections(t *testing.T) {
 	// The second collection expects a user in id1, which the first has deleted.
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, httptest.NewRequest("POST", "/scim/Users", strings.NewReader(`{"userName": "id1", "active": true}`)))
-	var user scim.User
+	var user resources.User
 	if err := json.Unmarshal(w.Body.Bytes(), &user); err != nil {
 		t.Fatal(err)
 	}

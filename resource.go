@@ -20,8 +20,8 @@ import (
 // values are the strings the client sent. A store may return other types too: they are
 // converted as encoding/json does.
 //
-// Hosts that prefer structs, such as [User] and [Group], convert with [Resource.Decode] and
-// [NewResource].
+// Hosts that prefer structs, such as resources.User and resources.Group, convert with
+// [Resource.Decode] and [NewResource].
 type Resource map[string]any
 
 // NewResource converts a struct or other value that encodes to a JSON object.
@@ -41,8 +41,8 @@ func NewResource(v any) (Resource, error) {
 	return m, nil
 }
 
-// Decode stores the resource in v, a pointer to a struct such as [User]. Attributes that v
-// has no field for are left out.
+// Decode stores the resource in v, a pointer to a struct such as resources.User. Attributes
+// that v has no field for are left out.
 func (r Resource) Decode(v any) error { return decode(r, v) }
 
 func decode(from, to any) error {

@@ -18,6 +18,7 @@ import (
 
 	"github.com/shutthegoatup/scim"
 	"github.com/shutthegoatup/scim/filter"
+	"github.com/shutthegoatup/scim/resources"
 	"github.com/shutthegoatup/scim/scimtest"
 )
 
@@ -179,7 +180,7 @@ func TestSelection(t *testing.T) {
 
 func TestSelectionIncludes(t *testing.T) {
 	var got scim.Selection
-	users := scim.Users(spy{Store: newStore(), list: func(q scim.Query) { got = q.Selection }})
+	users := resources.Users(spy{Store: newStore(), list: func(q scim.Query) { got = q.Selection }})
 	h := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{users}})
 	for _, tc := range []struct {
 		query, name string
@@ -543,7 +544,7 @@ func TestStoreErrors(t *testing.T) {
 			var log bytes.Buffer
 			h := newHandler(t, scim.Config{
 				Logger:        slog.New(slog.NewTextHandler(&log, nil)),
-				ResourceTypes: []scim.ResourceType{scim.Users(tc.store)},
+				ResourceTypes: []scim.ResourceType{resources.Users(tc.store)},
 			})
 			for _, r := range requests {
 				if r[0] == "DELETE" && tc.store.err == nil {
@@ -573,7 +574,7 @@ func TestStoreTypes(t *testing.T) {
 		"id": "1", "label": "A", "count": 3, "tags": []string{"a"}, "shoeSize": 9, "notes": nil,
 		"made": time.Date(2011, 5, 13, 4, 42, 34, 0, time.UTC), "secret": "s",
 		"parts": []map[string]any{{"value": "x", "maker": nil}},
-		"meta":  scim.Meta{Version: `"abc"`, Location: "wrong"},
+		"meta":  resources.Meta{Version: `"abc"`, Location: "wrong"},
 	}}
 	h := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{widgets(store)}})
 	const want = `{"id": "1", "label": "A", "count": 3, "tags": ["a"], "made": "2011-05-13T04:42:34Z", "parts": [{"value": "x"}],
@@ -586,7 +587,7 @@ func TestStoreTypes(t *testing.T) {
 }
 
 func TestResource(t *testing.T) {
-	r, err := scim.NewResource(scim.User{UserName: "a", Active: new(false), Name: scim.Name{GivenName: "B"}})
+	r, err := scim.NewResource(resources.User{UserName: "a", Active: new(false), Name: resources.Name{GivenName: "B"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -607,7 +608,7 @@ func TestResource(t *testing.T) {
 			t.Errorf("NewResource(%T) returned %v", v, r)
 		}
 	}
-	var user scim.User
+	var user resources.User
 	if err := (scim.Resource{"userName": 1}).Decode(&user); err == nil {
 		t.Error("a number was decoded into a string")
 	}
@@ -629,7 +630,7 @@ func TestErrorString(t *testing.T) {
 func TestTenants(t *testing.T) {
 	type key struct{}
 	stores := map[string]*scimtest.Store{"a": {}, "b": {}}
-	h := newHandler(t, scim.Config{MaxBulkOperations: 10, ResourceTypes: []scim.ResourceType{scim.Users(tenantStore{func(ctx context.Context) scim.Store {
+	h := newHandler(t, scim.Config{MaxBulkOperations: 10, ResourceTypes: []scim.ResourceType{resources.Users(tenantStore{func(ctx context.Context) scim.Store {
 		return stores[ctx.Value(key{}).(string)]
 	}})}})
 	tenant := func(name string) http.Handler {

@@ -1,9 +1,11 @@
-package scim
+package resources
+
+import "github.com/shutthegoatup/scim"
 
 // Groups returns the RFC's Group, at /Groups. Each call returns one that shares nothing with
 // the others, so the host may change it.
-func Groups(store Store) ResourceType {
-	return ResourceType{
+func Groups(store scim.Store) scim.ResourceType {
+	return scim.ResourceType{
 		Name:        "Group",
 		Description: "Group",
 		Endpoint:    "/Groups",
@@ -14,13 +16,13 @@ func Groups(store Store) ResourceType {
 
 // GroupSchema returns the schema of RFC 7643 §4.2, with the display of members that the RFC
 // uses but does not define. A member must have a value, the id of the User or Group.
-func GroupSchema() Schema {
-	return Schema{ID: GroupSchemaID, Name: "Group", Description: "Group", Attributes: []Attribute{
+func GroupSchema() scim.Schema {
+	return scim.Schema{ID: GroupSchemaID, Name: "Group", Description: "Group", Attributes: []scim.Attribute{
 		{Name: "displayName", Required: true, Description: "The group's name."},
-		{Name: "members", Type: Complex, MultiValued: true, Description: "The group's members.", SubAttributes: []Attribute{
-			{Name: "value", Required: true, CaseExact: true, Mutability: Immutable, Description: "The member's id."},
-			{Name: "$ref", Type: Reference, ReferenceTypes: []string{"User", "Group"}, Mutability: ReadOnly, Description: "The member's URL."},
-			{Name: "type", CanonicalValues: []string{"User", "Group"}, Mutability: Immutable, Description: "The member's type of resource."},
+		{Name: "members", Type: scim.Complex, MultiValued: true, Description: "The group's members.", SubAttributes: []scim.Attribute{
+			{Name: "value", Required: true, CaseExact: true, Mutability: scim.Immutable, Description: "The member's id."},
+			{Name: "$ref", Type: scim.Reference, ReferenceTypes: []string{"User", "Group"}, Mutability: scim.ReadOnly, Description: "The member's URL."},
+			{Name: "type", CanonicalValues: []string{"User", "Group"}, Mutability: scim.Immutable, Description: "The member's type of resource."},
 			{Name: "display", Description: "The member's name."},
 		}},
 	}}
