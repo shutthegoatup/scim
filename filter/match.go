@@ -2,7 +2,6 @@ package filter
 
 import (
 	"cmp"
-	"encoding/json"
 	"slices"
 	"strings"
 	"time"
@@ -35,7 +34,7 @@ func Matcher(e Expr) func(resource map[string]any) bool {
 		match := Matcher(e.Expr)
 		return func(r map[string]any) bool { return !match(r) }
 	case Present:
-		return func(r map[string]any) bool { return present(lookup(e.Attr, r)) }
+		return func(r map[string]any) bool { return IsPresent(lookup(e.Attr, r)) }
 	case Compare:
 		// Once here, and not for each resource.
 		switch v := e.Value.(type) {
@@ -43,8 +42,8 @@ func Matcher(e Expr) func(resource map[string]any) bool {
 			if !e.CaseExact {
 				e.Value = strings.ToLower(v)
 			}
-		case json.Number:
-			n, err := number(v)
+		case Number:
+			n, err := v.Value()
 			if err != nil {
 				return func(map[string]any) bool { return false }
 			}
@@ -52,19 +51,27 @@ func Matcher(e Expr) func(resource map[string]any) bool {
 		}
 		return func(r map[string]any) bool { return e.matchAny(lookup(e.Attr, r)) }
 	case ValuePath:
-		match := Matcher(e.Filter)
+		match := ValueMatcher(e.Filter)
 		return func(r map[string]any) bool {
 			values, _ := lookup(e.Attr, r).([]any)
-			return slices.ContainsFunc(values, func(v any) bool {
-				m, ok := v.(map[string]any)
-				if !ok {
-					m = map[string]any{"value": v}
-				}
-				return match(m)
-			})
+			return slices.ContainsFunc(values, match)
 		}
 	}
 	return func(map[string]any) bool { return false }
+}
+
+// ValueMatcher returns a function that reports whether one value of a multi-valued attribute
+// matches the filter of a [ValuePath] or [Path]. In that filter "value" names a value that is
+// not complex. A nil filter matches every value.
+func ValueMatcher(e Expr) func(value any) bool {
+	match := Matcher(e)
+	return func(v any) bool {
+		m, ok := v.(map[string]any)
+		if !ok {
+			m = map[string]any{"value": v}
+		}
+		return match(m)
+	}
 }
 
 func matchers(terms []Expr) []func(map[string]any) bool {
@@ -98,7 +105,9 @@ func lookup(a Attr, resource map[string]any) any {
 	return nil
 }
 
-func present(v any) bool {
+// IsPresent reports whether an attribute whose value is v has a value, as "pr" asks: nil, and
+// an empty string, object or list, are none.
+func IsPresent(v any) bool {
 	switch v := v.(type) {
 	case nil:
 		return false
@@ -154,13 +163,6 @@ func (c Compare) match(v any) bool {
 		return ok && c.ordered(cmp.Compare(got, want))
 	}
 	return false
-}
-
-func number(n json.Number) (any, error) {
-	if i, err := n.Int64(); err == nil {
-		return i, nil
-	}
-	return n.Float64()
 }
 
 func (c Compare) matchString(got, want string) bool {

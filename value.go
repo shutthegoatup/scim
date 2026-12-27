@@ -384,7 +384,7 @@ func missing(values map[string]any, prefix string, attrs []Attribute) []string {
 	for _, a := range attrs {
 		v := values[a.Name]
 		// Clients cannot set the ReadOnly ones.
-		if a.Required && a.Mutability != ReadOnly && !filled(v) {
+		if a.Required && a.Mutability != ReadOnly && !filter.IsPresent(v) {
 			names = append(names, prefix+a.Name)
 		}
 		if m, ok := v.(map[string]any); ok {
@@ -392,20 +392,6 @@ func missing(values map[string]any, prefix string, attrs []Attribute) []string {
 		}
 	}
 	return names
-}
-
-func filled(v any) bool {
-	switch v := v.(type) {
-	case nil:
-		return false
-	case string:
-		return v != ""
-	case []any:
-		return len(v) > 0
-	case map[string]any:
-		return len(v) > 0
-	}
-	return true
 }
 
 // identity tells the values of a multi-valued attribute apart.
@@ -494,7 +480,7 @@ func (a *Attribute) merge(old, new any) any {
 	}
 	merged := maps.Clone(was)
 	for name, v := range new.(map[string]any) {
-		if a.sub(name).Mutability != Immutable || !filled(was[name]) {
+		if a.sub(name).Mutability != Immutable || !filter.IsPresent(was[name]) {
 			merged[name] = v
 		}
 	}

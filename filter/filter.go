@@ -11,7 +11,6 @@
 package filter
 
 import (
-	"encoding/json"
 	"encoding/json/jsontext"
 	"fmt"
 	"strconv"
@@ -49,7 +48,7 @@ type Not struct {
 type Compare struct {
 	Attr Attr
 	Op   Op
-	// Value is a string, bool, nil or, for a number, a [json.Number]. In a filter that
+	// Value is a string, bool, nil or, for a number, a [Number]. In a filter that
 	// package scim has checked against a schema, it is a string, bool, int64, float64 or
 	// [time.Time], by the attribute's type, and never nil.
 	Value any
@@ -58,7 +57,24 @@ type Compare struct {
 	CaseExact bool
 }
 
-// Present matches when an attribute has a value that is not empty.
+// Number is a number as a filter has it. Its text is kept, since only a schema tells whether
+// an attribute compared with it holds numbers, or strings that a provider sent without quotes.
+type Number string
+
+// Value returns an int64 for a number written as a whole one, if it fits, and otherwise a
+// float64. These are the types that package scim gives the numbers in a resource.
+func (n Number) Value() (any, error) {
+	if i, err := strconv.ParseInt(string(n), 10, 64); err == nil {
+		return i, nil
+	}
+	f, err := strconv.ParseFloat(string(n), 64)
+	if err != nil {
+		return nil, fmt.Errorf("the number %s is out of range", string(n))
+	}
+	return f, nil
+}
+
+// Present matches when an attribute has a value that is not empty: see [IsPresent].
 type Present struct {
 	Attr Attr
 }
@@ -189,8 +205,8 @@ func literal(v any) string {
 		return "null"
 	case bool:
 		return strconv.FormatBool(v)
-	case json.Number:
-		return v.String()
+	case Number:
+		return string(v)
 	case int64:
 		return strconv.FormatInt(v, 10)
 	case float64:

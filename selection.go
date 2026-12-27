@@ -78,7 +78,7 @@ func (s Selection) valueFilter(urn string, a *Attribute) func(v any) bool {
 			case p.Filter == nil:
 				all = true
 			default:
-				tests = append(tests, valueMatcher(p.Filter))
+				tests = append(tests, filter.ValueMatcher(p.Filter))
 			}
 		}
 		return tests, all

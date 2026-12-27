@@ -8,7 +8,8 @@ import (
 	"maps"
 	"reflect"
 	"slices"
-	"strconv"
+
+	"github.com/shutthegoatup/scim/filter"
 )
 
 // Resource is a resource such as a user: a JSON object whose keys are attributes, as the
@@ -98,21 +99,10 @@ func decodeJSON(b []byte) (any, error) {
 			if err != nil {
 				return err
 			}
-			*v, err = parseNumber(string(n))
+			*v, err = filter.Number(n).Value()
 			return err
 		})))
 	return v, err
-}
-
-func parseNumber(s string) (any, error) {
-	if i, err := strconv.ParseInt(s, 10, 64); err == nil {
-		return i, nil
-	}
-	f, err := strconv.ParseFloat(s, 64)
-	if err != nil {
-		return nil, fmt.Errorf("the number %s is out of range", s)
-	}
-	return f, nil
 }
 
 // normalize returns r with only the types and values that Resource documents. What it returns

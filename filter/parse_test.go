@@ -1,7 +1,6 @@
 package filter
 
 import (
-	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -14,7 +13,7 @@ func eq(name string, value any) Compare {
 
 func TestParse(t *testing.T) {
 	const urn = "urn:ietf:params:scim:schemas:core:2.0:User"
-	a, b, c := eq("a", json.Number("1")), eq("b", json.Number("2")), eq("c", json.Number("3"))
+	a, b, c := eq("a", Number("1")), eq("b", Number("2")), eq("c", Number("3"))
 	work := eq("type", "work")
 	atExample := Compare{Attr: Attr{Name: "value"}, Op: Contains, Value: "@example.com"}
 
@@ -55,16 +54,16 @@ func TestParse(t *testing.T) {
 		{`a eq 1 and b eq 2 and c eq 3`, And{a, b, c}},
 		{`not (a eq 1) and b eq 2`, And{Not{a}, b}},
 		{`((a eq 1))`, a},
-		{`A EQ 1 AND NOT(B Eq 2)`, And{eq("A", json.Number("1")), Not{eq("B", json.Number("2"))}}},
+		{`A EQ 1 AND NOT(B Eq 2)`, And{eq("A", Number("1")), Not{eq("B", Number("2"))}}},
 		{" a\teq  1 ", a},
 		{`a eq"1"and b pr`, And{eq("a", "1"), Present{Attr{Name: "b"}}}},
 		{`not pr`, Present{Attr{Name: "not"}}},
-		{`or eq 1 or and eq 2`, Or{eq("or", json.Number("1")), eq("and", json.Number("2"))}},
+		{`or eq 1 or and eq 2`, Or{eq("or", Number("1")), eq("and", Number("2"))}},
 
 		{`a eq true`, eq("a", true)},
 		{`a eq false`, eq("a", false)},
 		{`a eq null`, eq("a", nil)},
-		{`a eq -1.5e3`, eq("a", json.Number("-1.5e3"))},
+		{`a eq -1.5e3`, eq("a", Number("-1.5e3"))},
 		{`a eq "\"\\\u00e9\n"`, eq("a", "\"\\é\n")},
 		{`a eq "] ) and"`, eq("a", "] ) and")},
 		{`$ref eq "x"`, eq("$ref", "x")},

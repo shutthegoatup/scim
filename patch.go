@@ -70,10 +70,10 @@ func (o Operation) apply(ctx context.Context, b *budget, values map[string]any) 
 		return err
 	}
 	// Removal without a filter was refused already, unless it is of the whole extension.
-	if o.Path.Filter != nil && attr.Required && filled(old) && !filled(next) {
+	if o.Path.Filter != nil && attr.Required && filter.IsPresent(old) && !filter.IsPresent(next) {
 		return badRequest(TypeMutability, "The attribute %s is required", o.Path.Attr)
 	}
-	if !filled(next) && next != "" {
+	if !filter.IsPresent(next) && next != "" {
 		delete(values, attr.Name)
 	} else {
 		values[attr.Name] = next
@@ -83,7 +83,7 @@ func (o Operation) apply(ctx context.Context, b *budget, values map[string]any) 
 
 // checkImmutable refuses to change a value that an Immutable attribute has.
 func checkImmutable(a *Attribute, name string, old, next any) error {
-	if a.Mutability == Immutable && filled(old) && !reflect.DeepEqual(old, next) {
+	if a.Mutability == Immutable && filter.IsPresent(old) && !reflect.DeepEqual(old, next) {
 		return badRequest(TypeMutability, "The attribute %s is immutable", name)
 	}
 	return nil
@@ -188,7 +188,7 @@ func (o Operation) matcher() (matches func(v any) bool, cost int) {
 			return o.target.attr.anyOf(c.Attr.Name, names), 1
 		}
 	}
-	return valueMatcher(o.Path.Filter), max(terms(o.Path.Filter), 1)
+	return filter.ValueMatcher(o.Path.Filter), max(terms(o.Path.Filter), 1)
 }
 
 // anyOf returns the test for values whose sub-attribute called name equals one of the given
@@ -208,19 +208,6 @@ func (a *Attribute) anyOf(name string, strs []string) func(v any) bool {
 		}
 		s, ok := v.(string)
 		return ok && set[leaf.fold(s)]
-	}
-}
-
-// valueMatcher returns the test for values of a multi-valued attribute that match the filter
-// of a value path.
-func valueMatcher(e filter.Expr) func(v any) bool {
-	match := filter.Matcher(e)
-	return func(v any) bool {
-		m, ok := v.(map[string]any)
-		if !ok {
-			m = map[string]any{"value": v}
-		}
-		return match(m)
 	}
 }
 
@@ -257,7 +244,7 @@ func (o Operation) applyToMatch(v any) (any, error) {
 		if err := checkImmutable(sub, o.Path.Attr.String()+"."+sub.Name, old[sub.Name], next[sub.Name]); err != nil {
 			return nil, err
 		}
-		if sub.Required && sub.Mutability != ReadOnly && filled(old[sub.Name]) && !filled(next[sub.Name]) {
+		if sub.Required && sub.Mutability != ReadOnly && filter.IsPresent(old[sub.Name]) && !filter.IsPresent(next[sub.Name]) {
 			return nil, required(o.Path.Attr.String() + "." + sub.Name)
 		}
 	}

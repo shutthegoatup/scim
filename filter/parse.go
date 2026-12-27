@@ -2,7 +2,6 @@ package filter
 
 import (
 	"bytes"
-	"encoding/json"
 	"encoding/json/jsontext"
 	"fmt"
 	"strings"
@@ -369,7 +368,7 @@ func unquoted(s string) any {
 		return nil
 	}
 	if v := jsontext.Value(s); v.Kind() == jsontext.KindNumber && v.IsValid() {
-		return json.Number(s)
+		return Number(s)
 	}
 	return s
 }

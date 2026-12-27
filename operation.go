@@ -319,7 +319,7 @@ func (r *operationReader) readResolved(o Operation) error {
 		}
 		return r.readRemoval(o)
 	}
-	if o.target.leaf().Required && !filled(o.Value) {
+	if o.target.leaf().Required && !filter.IsPresent(o.Value) {
 		return required(o.Path.Attr.String())
 	}
 	return r.append(o)
@@ -434,7 +434,7 @@ func (o Operation) listedValue(v any) (filter.Expr, error) {
 	unclear := badRequest(TypeInvalidValue, "One of the values of %s to remove does not say which it is", name)
 	equal := func(sub *Attribute, name string, v any) (filter.Expr, error) {
 		v, err := sub.read(o.Path.Attr.String(), v)
-		if err == nil && (!filled(v) || sub.hidden()) {
+		if err == nil && (!filter.IsPresent(v) || sub.hidden()) {
 			err = unclear
 		}
 		if err != nil {

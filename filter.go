@@ -1,7 +1,6 @@
 package scim
 
 import (
-	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
@@ -176,12 +175,12 @@ func supports(t DataType, op filter.Op) bool {
 // quotes is read as a string if the attribute is one, and a boolean may be in quotes, as
 // Entra writes it.
 func filterValue(a *Attribute, v any) (any, bool) {
-	text, quoted := v.(string)
+	text, _ := v.(string)
 	switch v := v.(type) {
 	case bool:
 		text = strconv.FormatBool(v)
-	case json.Number:
-		text = v.String()
+	case filter.Number:
+		text = string(v)
 	}
 	switch a.kind() {
 	case Boolean:
@@ -191,10 +190,11 @@ func filterValue(a *Attribute, v any) (any, bool) {
 		t, err := time.Parse(time.RFC3339, text)
 		return t, err == nil
 	case Integer, Decimal:
-		if quoted {
+		number, ok := v.(filter.Number)
+		if !ok {
 			return nil, false
 		}
-		n, err := parseNumber(text)
+		n, err := number.Value()
 		if err != nil {
 			return nil, false
 		}
