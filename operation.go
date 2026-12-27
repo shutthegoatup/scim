@@ -72,20 +72,6 @@ const (
 	Replace Op = "replace"
 )
 
-// member returns a member of a message, whose name is matched without regard to case.
-func member(m map[string]any, name string) (value any, ok bool) {
-	if v, ok := m[name]; ok {
-		return v, true
-	}
-	found := ""
-	for k := range m {
-		if strings.EqualFold(k, name) && (!ok || k < found) {
-			found, ok = k, true
-		}
-	}
-	return m[found], ok
-}
-
 // operationReader reads the operations of a PATCH request.
 type operationReader struct {
 	resourceType *ResourceType

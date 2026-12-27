@@ -1,9 +1,14 @@
 package scim
 
 import (
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"strconv"
 
 	"github.com/shutthegoatup/scim/filter"
 )
@@ -73,4 +78,43 @@ func syntaxError(t ErrorType, what string, err error) error {
 		return badRequest(t, "Malformed %s: %v", what, e)
 	}
 	return err
+}
+
+func clientError(ctx context.Context, logger *slog.Logger, err error) *Error {
+	if e, ok := errors.AsType[*Error](err); ok && e != nil && e.Status >= 400 && e.Status < 600 {
+		return e
+	}
+	if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+		// Nobody is there to read this.
+		return &Error{Status: http.StatusServiceUnavailable, Detail: "The request was cancelled"}
+	}
+	logger.ErrorContext(ctx, "scim: request failed", "error", err)
+	return &Error{Status: http.StatusInternalServerError, Detail: "Internal error"}
+}
+
+// WriteError answers a request with an error as the handler does, for the host's middleware to
+// refuse requests with. An error that is not an [*Error] is logged to slog.Default() and
+// answered as a 500 that says nothing of it. Set headers such as WWW-Authenticate first.
+func WriteError(w http.ResponseWriter, err error) {
+	writeError(w, clientError(context.Background(), slog.Default(), err))
+}
+
+func writeError(w http.ResponseWriter, e *Error) {
+	// The detail may quote what is not UTF-8. Nothing else could fail.
+	b, _ := json.Marshal(e.message(), json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	write(w, e.Status, b)
+}
+
+func (e *Error) message() map[string]any {
+	m := map[string]any{
+		"schemas": []any{"urn:ietf:params:scim:api:messages:2.0:Error"},
+		"status":  strconv.Itoa(e.Status),
+	}
+	if e.Type != "" {
+		m["scimType"] = e.Type
+	}
+	if e.Detail != "" {
+		m["detail"] = e.Detail
+	}
+	return m
 }

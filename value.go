@@ -8,6 +8,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -506,4 +507,15 @@ func (a *Attribute) fold(s string) string {
 		return s
 	}
 	return strings.ToLower(s)
+}
+
+// parseBool accepts Entra's "True" and "False".
+func parseBool(s string) (bool, error) {
+	switch {
+	case strings.EqualFold(s, "true"):
+		return true, nil
+	case strings.EqualFold(s, "false"):
+		return false, nil
+	}
+	return false, strconv.ErrSyntax
 }
