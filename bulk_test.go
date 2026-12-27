@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/shutthegoatup/scim"
+	"github.com/shutthegoatup/scim/resources"
 )
 
 func sendBulk(t testing.TB, h http.Handler, body string) []map[string]any {
@@ -194,7 +195,7 @@ func TestBulk(t *testing.T) {
 
 // TestBulkPatch204 has a store that does not return the resource it patched.
 func TestBulkPatch204(t *testing.T) {
-	h := newHandler(t, scim.Config{MaxBulkOperations: 10, ResourceTypes: []scim.ResourceType{scim.Groups(&patcher{Store: newStore()})}})
+	h := newHandler(t, scim.Config{MaxBulkOperations: 10, ResourceTypes: []scim.ResourceType{resources.Groups(&patcher{Store: newStore()})}})
 	path := create(t, h, "/Groups", `{"displayName": "G"}`)
 	ops := sendBulk(t, h, `{"Operations": [{"method": "PATCH", "path": "`+path+`", "data": {"Operations": [{"op": "add", "path": "members", "value": "1"}]}}]}`)
 	if want := (map[string]any{"method": "PATCH", "status": "204", "location": "http://example.com" + path}); !reflect.DeepEqual(ops[0], want) {
@@ -226,7 +227,7 @@ func TestBulkPathsThatBecomeTheSame(t *testing.T) {
 
 func TestBulkIDThatNoStoreHas(t *testing.T) {
 	store := &patcher{Store: newStore()}
-	h := newHandler(t, scim.Config{MaxBulkOperations: 10, ResourceTypes: []scim.ResourceType{scim.Groups(store)}})
+	h := newHandler(t, scim.Config{MaxBulkOperations: 10, ResourceTypes: []scim.ResourceType{resources.Groups(store)}})
 	ops := sendBulk(t, h, `{"Operations": [
 		{"method": "PATCH", "path": "/Groups/a%00", "data": {"Operations": [{"op": "add", "path": "externalId", "value": "x"}]}},
 		{"method": "PATCH", "path": "/Groups/a%ff", "data": {"Operations": [{"op": "add", "path": "externalId", "value": "x"}]}}]}`)

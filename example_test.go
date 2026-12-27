@@ -13,6 +13,7 @@ import (
 
 	"github.com/shutthegoatup/scim"
 	"github.com/shutthegoatup/scim/filter"
+	"github.com/shutthegoatup/scim/resources"
 	"github.com/shutthegoatup/scim/scimtest"
 )
 
@@ -32,8 +33,8 @@ func authenticate(next http.Handler) http.Handler {
 func Example() {
 	h, err := scim.NewHandler(scim.Config{
 		ResourceTypes: []scim.ResourceType{
-			scim.Users(&scimtest.Store{Unique: "userName"}),
-			scim.Groups(&scimtest.Store{}),
+			resources.Users(&scimtest.Store{Unique: "userName"}),
+			resources.Groups(&scimtest.Store{}),
 		},
 	})
 	if err != nil {
@@ -56,7 +57,7 @@ func Example() {
 		log.Fatal(err)
 	}
 	defer resp.Body.Close()
-	var user scim.User
+	var user resources.User
 	if err := decode(resp.Body, &user); err != nil {
 		log.Fatal(err)
 	}
@@ -72,7 +73,7 @@ type Badge struct {
 
 // Employee is a user with the extension.
 type Employee struct {
-	scim.User
+	resources.User
 	Badge Badge `json:"urn:example:params:scim:schemas:extension:badge:2.0:User,omitzero"`
 }
 
@@ -80,7 +81,7 @@ type Employee struct {
 // a struct for the host's code.
 func ExampleExtension() {
 	store := &scimtest.Store{Unique: "userName"}
-	users := scim.Users(store)
+	users := resources.Users(store)
 	users.Extensions = append(users.Extensions, scim.Extension{Schema: scim.Schema{
 		ID:   "urn:example:params:scim:schemas:extension:badge:2.0:User",
 		Name: "Badge",
@@ -143,7 +144,7 @@ func (g *groupTable) Patch(_ context.Context, id string, ops []scim.Operation, m
 		ids, listed := filter.AnyOf(op.Path.Filter, "value")
 		switch {
 		case op.Op == scim.Add && op.Path.Filter == nil:
-			var members []scim.Member
+			var members []resources.Member
 			if err := op.Decode(&members); err != nil {
 				return nil, err
 			}
@@ -163,7 +164,7 @@ func (g *groupTable) Patch(_ context.Context, id string, ops []scim.Operation, m
 // A store for groups with many members implements Patcher for the changes that providers
 // make most.
 func ExamplePatcher() {
-	h, err := scim.NewHandler(scim.Config{ResourceTypes: []scim.ResourceType{scim.Groups(&groupTable{})}})
+	h, err := scim.NewHandler(scim.Config{ResourceTypes: []scim.ResourceType{resources.Groups(&groupTable{})}})
 	if err != nil {
 		log.Fatal(err)
 	}

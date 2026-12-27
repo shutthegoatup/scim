@@ -8,7 +8,8 @@ import (
 	"maps"
 	"reflect"
 	"slices"
-	"strconv"
+
+	"github.com/shutthegoatup/scim/filter"
 )
 
 // Resource is a resource such as a user: a JSON object whose keys are attributes, as the
@@ -19,8 +20,8 @@ import (
 // values are the strings the client sent. A store may return other types too: they are
 // converted as encoding/json does.
 //
-// Hosts that prefer structs, such as [User] and [Group], convert with [Resource.Decode] and
-// [NewResource].
+// Hosts that prefer structs, such as resources.User and resources.Group, convert with
+// [Resource.Decode] and [NewResource].
 type Resource map[string]any
 
 // NewResource converts a struct or other value that encodes to a JSON object.
@@ -40,8 +41,8 @@ func NewResource(v any) (Resource, error) {
 	return m, nil
 }
 
-// Decode stores the resource in v, a pointer to a struct such as [User]. Attributes that v
-// has no field for are left out.
+// Decode stores the resource in v, a pointer to a struct such as resources.User. Attributes
+// that v has no field for are left out.
 func (r Resource) Decode(v any) error { return decode(r, v) }
 
 func decode(from, to any) error {
@@ -98,21 +99,10 @@ func decodeJSON(b []byte) (any, error) {
 			if err != nil {
 				return err
 			}
-			*v, err = parseNumber(string(n))
+			*v, err = filter.Number(n).Value()
 			return err
 		})))
 	return v, err
-}
-
-func parseNumber(s string) (any, error) {
-	if i, err := strconv.ParseInt(s, 10, 64); err == nil {
-		return i, nil
-	}
-	f, err := strconv.ParseFloat(s, 64)
-	if err != nil {
-		return nil, fmt.Errorf("the number %s is out of range", s)
-	}
-	return f, nil
 }
 
 // normalize returns r with only the types and values that Resource documents. What it returns

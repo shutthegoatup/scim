@@ -20,10 +20,11 @@ import (
 	"testing"
 
 	"github.com/shutthegoatup/scim"
+	"github.com/shutthegoatup/scim/resources"
 )
 
 const (
-	enterprise = scim.EnterpriseUserSchemaID
+	enterprise = resources.EnterpriseUserSchemaID
 	patchOp    = "urn:ietf:params:scim:api:messages:2.0:PatchOp"
 )
 
@@ -181,9 +182,9 @@ func (s *suite) discover(t *testing.T) {
 	for _, schema := range schemas.Resources {
 		prefix := schema.ID + ":"
 		switch schema.ID {
-		case scim.UserSchemaID:
+		case resources.UserSchemaID:
 			prefix = ""
-		case scim.GroupSchemaID:
+		case resources.GroupSchemaID:
 			s.groups = true
 			prefix = "Group:"
 		}
@@ -267,7 +268,7 @@ func (s *suite) addressOf(u object) string {
 // user returns a user to create, with the attributes that the schemas declare.
 func (s *suite) user(set object) object {
 	u := s.fresh()
-	u["schemas"] = list{scim.UserSchemaID}
+	u["schemas"] = list{resources.UserSchemaID}
 	if s.attributes["emails"] {
 		u["emails"] = list{
 			object{"value": s.addressOf(u), "type": "work", "primary": true},
@@ -454,7 +455,7 @@ func (s *suite) testCreate(t *testing.T) {
 	}
 
 	t.Run("without userName", func(t *testing.T) {
-		s.refuse(t, 400, "invalidValue", "POST", "/Users", object{"schemas": list{scim.UserSchemaID}, "externalId": s.name()})
+		s.refuse(t, 400, "invalidValue", "POST", "/Users", object{"schemas": list{resources.UserSchemaID}, "externalId": s.name()})
 	})
 	t.Run("userName that is taken", func(t *testing.T) {
 		_, created := s.createUser(t, nil)
@@ -506,7 +507,7 @@ func (s *suite) testReplace(t *testing.T) {
 	path, created := s.createUser(t, nil)
 	other, _ := s.createUser(t, nil)
 
-	next := object{"schemas": list{scim.UserSchemaID}, "id": "ignored", "userName": s.userName()}
+	next := object{"schemas": list{resources.UserSchemaID}, "id": "ignored", "userName": s.userName()}
 	if s.newUser != nil {
 		// The host may need more than a userName.
 		for k, v := range s.hostUser() {
@@ -727,7 +728,7 @@ func (s *suite) testList(t *testing.T) {
 		{"userName", nil, "userName eq " + quote(strings.ToUpper(names[ids[1]])), ids[1:2]},
 		{"externalId", nil, "externalId eq " + quote(ids[1]), ids[1:2]},
 		{"externalId is case-exact", nil, "externalId eq " + quote(strings.ToUpper(ids[1])), nil},
-		{"URN and operator in capitals", nil, scim.UserSchemaID + ":userName EQ " + quote(names[ids[1]]), ids[1:2]},
+		{"URN and operator in capitals", nil, resources.UserSchemaID + ":userName EQ " + quote(names[ids[1]]), ids[1:2]},
 		{"no match", nil, "userName eq " + quote(s.userName()), nil},
 		{"and", nil, "externalId eq " + quote(ids[1]) + " and userName eq " + quote(names[ids[1]]), ids[1:2]},
 		{"and, no match", nil, "externalId eq " + quote(ids[1]) + " and userName eq " + quote(names[ids[2]]), nil},
@@ -894,7 +895,7 @@ func (s *suite) testGroups(t *testing.T) {
 	}
 	group := func(t *testing.T) (string, object) {
 		return s.create(t, "/Groups", object{
-			"schemas":     list{scim.GroupSchemaID, "http://schemas.microsoft.com/2006/11/ResourceManagement/ADSCIM/2.0/Group"},
+			"schemas":     list{resources.GroupSchemaID, "http://schemas.microsoft.com/2006/11/ResourceManagement/ADSCIM/2.0/Group"},
 			"displayName": s.name(),
 			"externalId":  s.name(),
 			"members":     list{member(0), member(1)},

@@ -55,7 +55,7 @@ type Operation struct {
 	target target
 }
 
-// Decode stores Value in v, such as a pointer to a []Member for members added to a group.
+// Decode stores Value in v, such as a pointer to a []resources.Member for members added to a group.
 func (o Operation) Decode(v any) error { return decode(o.Value, v) }
 
 // Op is what a PATCH operation does.
@@ -72,30 +72,16 @@ const (
 	Replace Op = "replace"
 )
 
-// member returns a member of a message, whose name is matched without regard to case.
-func member(m map[string]any, name string) (value any, ok bool) {
-	if v, ok := m[name]; ok {
-		return v, true
-	}
-	found := ""
-	for k := range m {
-		if strings.EqualFold(k, name) && (!ok || k < found) {
-			found, ok = k, true
-		}
-	}
-	return m[found], ok
-}
-
 // operationReader reads the operations of a PATCH request.
 type operationReader struct {
-	resourceType *ResourceType
+	resourceType *resourceType
 	limit        int
 	ops          []Operation
 }
 
 // operations reads the body of a PATCH request. The limit is on the operations that a client
 // sends and on those that they become.
-func (t *ResourceType) operations(body any, limit int) ([]Operation, error) {
+func (t *resourceType) operations(body any, limit int) ([]Operation, error) {
 	m, err := object(body, "The request")
 	if err != nil {
 		return nil, err
@@ -333,7 +319,7 @@ func (r *operationReader) readResolved(o Operation) error {
 		}
 		return r.readRemoval(o)
 	}
-	if o.target.leaf().Required && !filled(o.Value) {
+	if o.target.leaf().Required && !filter.IsPresent(o.Value) {
 		return required(o.Path.Attr.String())
 	}
 	return r.append(o)
@@ -448,7 +434,7 @@ func (o Operation) listedValue(v any) (filter.Expr, error) {
 	unclear := badRequest(TypeInvalidValue, "One of the values of %s to remove does not say which it is", name)
 	equal := func(sub *Attribute, name string, v any) (filter.Expr, error) {
 		v, err := sub.read(o.Path.Attr.String(), v)
-		if err == nil && (!filled(v) || sub.hidden()) {
+		if err == nil && (!filter.IsPresent(v) || sub.hidden()) {
 			err = unclear
 		}
 		if err != nil {

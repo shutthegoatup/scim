@@ -10,8 +10,8 @@ OneLogin keeps an application's users and groups in step with a company's direct
 a user when someone joins, and deactivates them when they leave. This package is the server's
 side of that, as an `http.Handler` over storage of your own.
 
-- Users with the enterprise extension, and groups, ready-made; other resource types and
-  extensions by declaring their schemas.
+- Users with the enterprise extension, and groups, ready-made in package `resources`; other
+  resource types and extensions by declaring their schemas.
 - The whole of the RFC's filter language, parsed to a tree that turns into SQL parameters.
 - PATCH as the RFC has it, and as the providers send it. Both PATCH and PUT are one function to
   apply to the current resource, inside your transaction.
@@ -34,7 +34,7 @@ Go 1.27 or later.
 
 ```go
 h, err := scim.NewHandler(scim.Config{
-	ResourceTypes: []scim.ResourceType{scim.Users(users), scim.Groups(groups)},
+	ResourceTypes: []scim.ResourceType{resources.Users(users), resources.Groups(groups)},
 	BaseURL:       func(*http.Request) string { return "https://example.com/scim/v2" },
 })
 if err != nil { ... }
@@ -62,7 +62,7 @@ func (s *Users) Update(ctx context.Context, id string, change scim.Change) (scim
 	if next.Equal(current) {
 		return current, nil // Providers often send what is there already.
 	}
-	var user scim.User
+	var user resources.User
 	if err := next.Decode(&user); err != nil {
 		return nil, err
 	}
@@ -105,7 +105,7 @@ extension, a `Patcher`, and a [filter to SQL](https://pkg.go.dev/github.com/shut
   store, or it is lost without an error:
 
   ```go
-  users := scim.Users(store)
+  users := resources.Users(store)
   users.Schema.Attributes = slices.DeleteFunc(users.Schema.Attributes, func(a scim.Attribute) bool {
   	return a.Name == "password" || a.Name == "photos"
   })

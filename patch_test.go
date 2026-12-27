@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/shutthegoatup/scim"
+	"github.com/shutthegoatup/scim/resources"
 )
 
 func TestPatch(t *testing.T) {
@@ -190,7 +191,7 @@ func TestPatch(t *testing.T) {
 		{"unknown attribute", user, `{"op": "add", "path": "shoeSize", "value": 9}`, "invalidPath"},
 		{"unknown sub-attribute", user, `{"op": "add", "path": "name.nick", "value": "x"}`, "invalidPath"},
 		{"unknown URN", user, `{"op": "add", "path": "urn:example:2.0:User:x", "value": "x"}`, "invalidPath"},
-		{"the core schema's URN", user, `{"op": "add", "path": "` + scim.UserSchemaID + `", "value": {}}`, "invalidPath"},
+		{"the core schema's URN", user, `{"op": "add", "path": "` + resources.UserSchemaID + `", "value": {}}`, "invalidPath"},
 		{"malformed path", user, `{"op": "add", "path": "emails[type eq]", "value": "x"}`, "invalidPath"},
 		{"filter on a single value", user, `{"op": "add", "path": "name[givenName eq \"x\"]", "value": "x"}`, "invalidPath"},
 		{"filter with an unknown attribute", user, `{"op": "remove", "path": "emails[x eq \"x\"]"}`, "invalidFilter"},
@@ -255,7 +256,7 @@ func TestPatch(t *testing.T) {
 		}
 	})
 	t.Run("refused filter that empties a required list", func(t *testing.T) {
-		users := scim.Users(newStore())
+		users := resources.Users(newStore())
 		for i := range users.Schema.Attributes {
 			users.Schema.Attributes[i].Required = users.Schema.Attributes[i].Name == "emails"
 		}

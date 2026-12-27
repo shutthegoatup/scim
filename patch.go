@@ -11,7 +11,7 @@ import (
 )
 
 // patch applies operations to a copy of a normalized resource.
-func (t *ResourceType) patch(ctx context.Context, b *budget, current Resource, ops []Operation) (Resource, error) {
+func (t *resourceType) patch(ctx context.Context, b *budget, current Resource, ops []Operation) (Resource, error) {
 	next := maps.Clone(current)
 	for _, o := range ops {
 		values := map[string]any(next)
@@ -70,10 +70,10 @@ func (o Operation) apply(ctx context.Context, b *budget, values map[string]any) 
 		return err
 	}
 	// Removal without a filter was refused already, unless it is of the whole extension.
-	if o.Path.Filter != nil && attr.Required && filled(old) && !filled(next) {
+	if o.Path.Filter != nil && attr.Required && filter.IsPresent(old) && !filter.IsPresent(next) {
 		return badRequest(TypeMutability, "The attribute %s is required", o.Path.Attr)
 	}
-	if !filled(next) && next != "" {
+	if !filter.IsPresent(next) && next != "" {
 		delete(values, attr.Name)
 	} else {
 		values[attr.Name] = next
@@ -83,7 +83,7 @@ func (o Operation) apply(ctx context.Context, b *budget, values map[string]any) 
 
 // checkImmutable refuses to change a value that an Immutable attribute has.
 func checkImmutable(a *Attribute, name string, old, next any) error {
-	if a.Mutability == Immutable && filled(old) && !reflect.DeepEqual(old, next) {
+	if a.Mutability == Immutable && filter.IsPresent(old) && !reflect.DeepEqual(old, next) {
 		return badRequest(TypeMutability, "The attribute %s is immutable", name)
 	}
 	return nil
@@ -188,7 +188,7 @@ func (o Operation) matcher() (matches func(v any) bool, cost int) {
 			return o.target.attr.anyOf(c.Attr.Name, names), 1
 		}
 	}
-	return valueMatcher(o.Path.Filter), max(terms(o.Path.Filter), 1)
+	return filter.ValueMatcher(o.Path.Filter), max(terms(o.Path.Filter), 1)
 }
 
 // anyOf returns the test for values whose sub-attribute called name equals one of the given
@@ -208,19 +208,6 @@ func (a *Attribute) anyOf(name string, strs []string) func(v any) bool {
 		}
 		s, ok := v.(string)
 		return ok && set[leaf.fold(s)]
-	}
-}
-
-// valueMatcher returns the test for values of a multi-valued attribute that match the filter
-// of a value path.
-func valueMatcher(e filter.Expr) func(v any) bool {
-	match := filter.Matcher(e)
-	return func(v any) bool {
-		m, ok := v.(map[string]any)
-		if !ok {
-			m = map[string]any{"value": v}
-		}
-		return match(m)
 	}
 }
 
@@ -257,7 +244,7 @@ func (o Operation) applyToMatch(v any) (any, error) {
 		if err := checkImmutable(sub, o.Path.Attr.String()+"."+sub.Name, old[sub.Name], next[sub.Name]); err != nil {
 			return nil, err
 		}
-		if sub.Required && sub.Mutability != ReadOnly && filled(old[sub.Name]) && !filled(next[sub.Name]) {
+		if sub.Required && sub.Mutability != ReadOnly && filter.IsPresent(old[sub.Name]) && !filter.IsPresent(next[sub.Name]) {
 			return nil, required(o.Path.Attr.String() + "." + sub.Name)
 		}
 	}
@@ -354,107 +341,4 @@ func onePrimary(list []any, at []int) []any {
 		}
 	}
 	return list
-}
-
-// replace returns the resource that a PUT makes of current: next, with what clients cannot
-// change taken from current.
-func (t *ResourceType) replace(current, next Resource) (Resource, error) {
-	next = maps.Clone(next)
-	keepBooleans(current, next, t.Schema.Attributes)
-	if err := keep(current, next, "", commonAttributes); err != nil {
-		return nil, err
-	}
-	if err := keep(current, next, "", t.Schema.Attributes); err != nil {
-		return nil, err
-	}
-	for _, e := range t.Extensions {
-		urn := e.Schema.ID
-		old, _ := current[urn].(map[string]any)
-		ext, _ := next[urn].(map[string]any)
-		if ext = maps.Clone(ext); ext == nil {
-			ext = map[string]any{}
-		}
-		keepBooleans(old, ext, e.Schema.Attributes)
-		if err := keep(old, ext, urn+":", e.Schema.Attributes); err != nil {
-			return nil, err
-		}
-		if len(ext) > 0 {
-			next[urn] = ext
-		}
-	}
-	return next, nil
-}
-
-// keepBooleans copies to next the booleans that a PUT leaves out: see [target.boolean].
-func keepBooleans(old, next map[string]any, attrs []Attribute) {
-	for i := range attrs {
-		name := attrs[i].Name
-		if was, ok := old[name]; ok && next[name] == nil && (target{attr: &attrs[i]}).boolean() {
-			next[name] = was
-		}
-	}
-}
-
-// keep copies to next what is ReadOnly or Immutable in old. It refuses another value for an
-// Immutable attribute that has one: RFC 7644 §3.5.1.
-func keep(old, next map[string]any, prefix string, attrs []Attribute) error {
-	for i := range attrs {
-		a := &attrs[i]
-		was, ok := old[a.Name]
-		if !ok {
-			continue
-		}
-		now, given := next[a.Name]
-		if given {
-			if err := checkImmutable(a, prefix+a.Name, was, now); err != nil {
-				return err
-			}
-		}
-		if a.Mutability == ReadOnly || a.Mutability == Immutable {
-			next[a.Name] = was
-			continue
-		}
-		switch now := now.(type) {
-		case []any:
-			list, _ := was.([]any)
-			next[a.Name] = a.keepReadOnly(list, now)
-		case map[string]any:
-			m, _ := was.(map[string]any)
-			now = maps.Clone(now)
-			if err := keep(m, now, prefix+a.Name+".", a.SubAttributes); err != nil {
-				return err
-			}
-			a.dropStale(m, now)
-			next[a.Name] = now
-		}
-	}
-	return nil
-}
-
-// keepReadOnly returns the values of next, which take the place of old, with the ReadOnly
-// sub-attributes that the same values had. A value given another type is not the same.
-func (a *Attribute) keepReadOnly(old, next []any) []any {
-	readOnly := slices.DeleteFunc(slices.Clone(a.SubAttributes), func(s Attribute) bool { return s.Mutability != ReadOnly })
-	if len(readOnly) == 0 {
-		return next
-	}
-	had := make(map[identity]map[string]any, len(old))
-	for _, v := range old {
-		if m, ok := v.(map[string]any); ok {
-			had[a.identity(m)] = m
-		}
-	}
-	out := slices.Clone(next)
-	for i, v := range out {
-		if was := had[a.identity(v)]; was != nil {
-			m := maps.Clone(v.(map[string]any))
-			for _, sub := range readOnly {
-				if v, ok := was[sub.Name]; ok {
-					m[sub.Name] = v
-				}
-			}
-			out[i] = m
-		}
-	}
-	return out
 }

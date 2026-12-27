@@ -20,6 +20,7 @@ import (
 
 	"github.com/shutthegoatup/scim"
 	"github.com/shutthegoatup/scim/filter"
+	"github.com/shutthegoatup/scim/resources"
 	"github.com/shutthegoatup/scim/scimtest"
 )
 
@@ -34,7 +35,7 @@ func handler(t *testing.T, cfg scim.Config) http.Handler {
 
 func everything(t *testing.T, users, groups scim.Store) http.Handler {
 	return handler(t, scim.Config{Sort: true, ETag: true, MaxBulkOperations: 100, ResourceTypes: []scim.ResourceType{
-		scim.Users(users), scim.Groups(groups),
+		resources.Users(users), resources.Groups(groups),
 	}})
 }
 
@@ -46,7 +47,7 @@ func TestRun(t *testing.T) {
 		scimtest.Run(t, everything(t, newPatcher(t, "userName", ""), newPatcher(t, "", "")), scimtest.Options{})
 	})
 	t.Run("users with few attributes", func(t *testing.T) {
-		users := scim.Users(&scimtest.Store{Unique: "userName"})
+		users := resources.Users(&scimtest.Store{Unique: "userName"})
 		users.Extensions = nil
 		users.Schema.Attributes = slices.DeleteFunc(users.Schema.Attributes, func(a scim.Attribute) bool {
 			return a.Name != "userName" && a.Name != "active"
@@ -55,14 +56,14 @@ func TestRun(t *testing.T) {
 	})
 	t.Run("rules of the host's own", func(t *testing.T) {
 		users := &strict{Store: scimtest.Store{Unique: "userName"}, addresses: map[string]string{}}
-		h := handler(t, scim.Config{Sort: true, ETag: true, ResourceTypes: []scim.ResourceType{scim.Users(users), scim.Groups(&busy{})}})
+		h := handler(t, scim.Config{Sort: true, ETag: true, ResourceTypes: []scim.ResourceType{resources.Users(users), resources.Groups(&busy{})}})
 		n := 0
 		scimtest.Run(t, h, scimtest.Options{NewUser: func() scim.Resource {
 			n++
 			return scim.Resource{
 				"userName": fmt.Sprintf("Person%d", n),
 				"userType": "staff",
-				"emails":   []scim.Value{{Value: fmt.Sprintf("person%d@corp.example", n)}},
+				"emails":   []resources.Value{{Value: fmt.Sprintf("person%d@corp.example", n)}},
 			}
 		}})
 		// The defaults suit a host which has no rules on what names look like.

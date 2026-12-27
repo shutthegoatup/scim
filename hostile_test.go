@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/shutthegoatup/scim"
+	"github.com/shutthegoatup/scim/resources"
 	"github.com/shutthegoatup/scim/scimtest"
 )
 
@@ -109,7 +110,7 @@ func TestConcurrent(t *testing.T) {
 
 func fuzzServer(t testing.TB) (h http.Handler, user, group string) {
 	h = newHandler(t, scim.Config{Sort: true, ETag: true, ResourceTypes: []scim.ResourceType{
-		scim.Users(&scimtest.Store{Unique: "userName"}), scim.Groups(newStore()), widgets(newStore()),
+		resources.Users(&scimtest.Store{Unique: "userName"}), resources.Groups(newStore()), widgets(newStore()),
 	}})
 	user = create(t, h, "/Users", `{"userName": "bjensen", "name": {"givenName": "Barbara"}, "title": "Guide",
 		"emails": [{"value": "bjensen@example.com", "type": "work", "primary": true}, {"value": "babs@jensen.org", "type": "home"}],

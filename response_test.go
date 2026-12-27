@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/shutthegoatup/scim"
+	"github.com/shutthegoatup/scim/resources"
 	"github.com/shutthegoatup/scim/scimtest"
 )
 
@@ -22,7 +23,7 @@ import (
 func TestResponseThatIsNotJSON(t *testing.T) {
 	var log bytes.Buffer
 	store := failing{resource: scim.Resource{"id": "1", "userName": "a\xff"}}
-	h := newHandler(t, scim.Config{MaxBulkOperations: 10, Logger: slog.New(slog.NewTextHandler(&log, nil)), ResourceTypes: []scim.ResourceType{scim.Users(store)}})
+	h := newHandler(t, scim.Config{MaxBulkOperations: 10, Logger: slog.New(slog.NewTextHandler(&log, nil)), ResourceTypes: []scim.ResourceType{resources.Users(store)}})
 	for _, r := range [][3]string{
 		{"GET", "/Users/1", ""},
 		{"GET", "/Users", ""},
@@ -41,7 +42,7 @@ func TestResponseThatIsNotJSON(t *testing.T) {
 
 	store.resource["id"] = "\xff"
 	store.resource["userName"] = "a"
-	h = newHandler(t, scim.Config{MaxBulkOperations: 10, Logger: slog.New(slog.NewTextHandler(&log, nil)), ResourceTypes: []scim.ResourceType{scim.Users(store)}})
+	h = newHandler(t, scim.Config{MaxBulkOperations: 10, Logger: slog.New(slog.NewTextHandler(&log, nil)), ResourceTypes: []scim.ResourceType{resources.Users(store)}})
 	w := send(t, h, "POST", "/Bulk", `{"Operations": [{"method": "POST", "path": "/Users", "bulkId": "a", "data": {"userName": "a"}}]}`)
 	if w.Code != 200 && w.Code != 500 || len(decodeObject(t, w.Body.String())) == 0 {
 		t.Errorf("bulk: status %d\n%s", w.Code, w.Body)
@@ -82,7 +83,7 @@ func TestDefaultLogger(t *testing.T) {
 	var log bytes.Buffer
 	defer slog.SetDefault(slog.Default())
 	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
-	h := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{scim.Users(failing{err: errors.New("lost connection")})}})
+	h := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{resources.Users(failing{err: errors.New("lost connection")})}})
 	refuse(t, h, 500, "", "GET", "/Users/1", "")
 	if !strings.Contains(log.String(), "lost connection") {
 		t.Errorf("logged %q", &log)
@@ -147,7 +148,7 @@ func TestReferences(t *testing.T) {
 		"https://example.com/v2/Users/a%20b https://example.com/v2/Groups/2 <nil> <nil>"; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
-	h = newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{scim.Groups(newStore())}})
+	h = newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{resources.Groups(newStore())}})
 	if got, want := refs(must(t, h, 201, "POST", "/Groups", both), "members"),
 		"<nil> http://example.com/Groups/2 http://example.com/Groups/3 <nil>"; got != want {
 		t.Errorf("only groups: got  %s\nwant %s", got, want)
@@ -155,14 +156,14 @@ func TestReferences(t *testing.T) {
 
 	user := scim.Resource{"id": "1", "userName": "a", "groups": []any{
 		map[string]any{"value": "g", "type": "direct"}, map[string]any{"value": "h", "$ref": "https://elsewhere.example/h"}}}
-	h = newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{scim.Users(failing{resource: user}), scim.Groups(newStore())}})
+	h = newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{resources.Users(failing{resource: user}), resources.Groups(newStore())}})
 	if got, want := refs(must(t, h, 200, "GET", "/Users/1", ""), "groups"), "http://example.com/Groups/g https://elsewhere.example/h"; got != want {
 		t.Errorf("groups: got  %s\nwant %s", got, want)
 	}
 	equal(t, must(t, h, 200, "GET", "/Users/1?attributes=groups.value", ""), `{"groups": [{"value": "g"}, {"value": "h"}]}`)
 	equal(t, must(t, h, 200, "GET", "/Users/1?attributes=groups.$ref", ""),
 		`{"groups": [{"$ref": "http://example.com/Groups/g"}, {"$ref": "https://elsewhere.example/h"}]}`)
-	h = newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{scim.Users(failing{resource: user})}})
+	h = newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{resources.Users(failing{resource: user})}})
 	if got, want := refs(must(t, h, 200, "GET", "/Users/1", ""), "groups"), "<nil> https://elsewhere.example/h"; got != want {
 		t.Errorf("without groups: got  %s\nwant %s", got, want)
 	}
@@ -181,9 +182,9 @@ type structs struct {
 
 func (s *structs) convert(r scim.Resource) scim.Resource {
 	var u struct {
-		scim.User
-		Enterprise scim.EnterpriseUser `json:"urn:ietf:params:scim:schemas:extension:enterprise:2.0:User,omitzero"`
-		Meta       any                 `json:"meta,omitzero"`
+		resources.User
+		Enterprise resources.EnterpriseUser `json:"urn:ietf:params:scim:schemas:extension:enterprise:2.0:User,omitzero"`
+		Meta       any                      `json:"meta,omitzero"`
 	}
 	if r["schemas"] != nil {
 		s.t.Errorf("the store was given schemas: %v", r)
@@ -218,7 +219,7 @@ func TestNoChangeIsEqual(t *testing.T) {
 	const body = `{"userName": "a", "active": true, "emails": [{"value": "a@example.com", "primary": false}, {"value": "b@example.com"}],
 		"` + enterprise + `": {"manager": {"value": "1"}}}`
 	store := &structs{t: t}
-	h := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{scim.Users(store)}})
+	h := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{resources.Users(store)}})
 	path := create(t, h, "/Users", body)
 	want := must(t, h, 200, "GET", path, "")
 	for method, body := range map[string]string{
@@ -240,15 +241,15 @@ func TestNoChangeIsEqual(t *testing.T) {
 // TestMembersOfStruct checks that a store can tell clients that a group has no members, or
 // that it did not load them.
 func TestMembersOfStruct(t *testing.T) {
-	for want, members := range map[string][]scim.Member{`{"displayName": "G"}`: nil, `{"displayName": "G", "members": []}`: {}} {
+	for want, members := range map[string][]resources.Member{`{"displayName": "G"}`: nil, `{"displayName": "G", "members": []}`: {}} {
 		r, err := scim.NewResource(struct {
-			scim.Group
+			resources.Group
 			ID string `json:"id"`
-		}{scim.Group{DisplayName: "G", Members: members}, "1"})
+		}{resources.Group{DisplayName: "G", Members: members}, "1"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		h := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{scim.Groups(failing{resource: r})}})
+		h := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{resources.Groups(failing{resource: r})}})
 		equal(t, must(t, h, 200, "GET", "/Groups/1", ""), want)
 	}
 }
@@ -289,7 +290,7 @@ func (s *selecting) Patch(_ context.Context, _ string, _ []scim.Operation, _ sci
 
 func TestStoresGetTheSelection(t *testing.T) {
 	store := &selecting{members: map[string]bool{}}
-	h := newHandler(t, scim.Config{MaxBulkOperations: 10, ResourceTypes: []scim.ResourceType{scim.Groups(store)}})
+	h := newHandler(t, scim.Config{MaxBulkOperations: 10, ResourceTypes: []scim.ResourceType{resources.Groups(store)}})
 	path := create(t, h, "/Groups", `{"displayName": "G", "members": ["a"]}`)
 	group := `{"displayName": "G", "members": ["a", "b"]}`
 	op := patchOps(`{"op": "add", "path": "members", "value": "c"}`)
@@ -307,7 +308,7 @@ func TestStoresGetTheSelection(t *testing.T) {
 	}
 	// Nor does a Patcher that returns nothing get to choose.
 	reads := &selecting{members: map[string]bool{}, patches: true}
-	h2 := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{scim.Groups(reads)}})
+	h2 := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{resources.Groups(reads)}})
 	other := create(t, h2, "/Groups", group)
 	must(t, h2, 200, "PATCH", other+"?attributes=displayName", op)
 	if reads.members["Get"] {
@@ -336,7 +337,7 @@ func TestBulkIsOffByDefault(t *testing.T) {
 // Patcher need not be ready.
 func TestPatchOfNothing(t *testing.T) {
 	store := &patcher{Store: newStore()}
-	h := newHandler(t, scim.Config{ETag: true, ResourceTypes: []scim.ResourceType{scim.Groups(store)}})
+	h := newHandler(t, scim.Config{ETag: true, ResourceTypes: []scim.ResourceType{resources.Groups(store)}})
 	path := create(t, h, "/Groups", fullGroup)
 	nothing := patchOps(`{"op": "add", "path": "members", "value": []}, {"op": "replace", "value": {"id": "x"}}`)
 	want := must(t, h, 200, "GET", path, "")
@@ -350,13 +351,13 @@ func TestPatchOfNothing(t *testing.T) {
 
 func TestOperationDecode(t *testing.T) {
 	store := &patcher{}
-	h := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{scim.Groups(store)}})
+	h := newHandler(t, scim.Config{ResourceTypes: []scim.ResourceType{resources.Groups(store)}})
 	must(t, h, 204, "PATCH", "/Groups/1", patchOps(`{"op": "add", "path": "members", "value": [{"value": "a", "type": "User"}, "b"]}`))
-	var members []scim.Member
+	var members []resources.Member
 	if err := store.ops[0].Decode(&members); err != nil {
 		t.Fatal(err)
 	}
-	if want := []scim.Member{{Value: "a", Type: "User"}, {Value: "b"}}; !reflect.DeepEqual(members, want) {
+	if want := []resources.Member{{Value: "a", Type: "User"}, {Value: "b"}}; !reflect.DeepEqual(members, want) {
 		t.Errorf("got %v, want %v", members, want)
 	}
 	if err := store.ops[0].Decode(new(int)); err == nil {
@@ -416,7 +417,7 @@ func (s *replacing) Update(ctx context.Context, id string, change scim.Change) (
 
 func TestStoresCanTellPutFromPatch(t *testing.T) {
 	store := &replacing{}
-	h := newHandler(t, scim.Config{MaxBulkOperations: 10, ResourceTypes: []scim.ResourceType{scim.Groups(store)}})
+	h := newHandler(t, scim.Config{MaxBulkOperations: 10, ResourceTypes: []scim.ResourceType{resources.Groups(store)}})
 	const group = `{"displayName": "G"}`
 	path := create(t, h, "/Groups", group)
 	patch := patchOps(`{"op": "replace", "path": "displayName", "value": "H"}`)

@@ -9,6 +9,7 @@ import (
 
 	"github.com/shutthegoatup/scim"
 	"github.com/shutthegoatup/scim/filter"
+	"github.com/shutthegoatup/scim/resources"
 )
 
 // columns are the attributes that the host stores in columns of its table of users, u, and
@@ -21,7 +22,7 @@ var (
 		{Name: "active"}:                    "u.active",
 		{Name: "name", Sub: "familyName"}:   "u.family_name",
 		{Name: "meta", Sub: "lastModified"}: "u.updated_at",
-		{Schema: scim.EnterpriseUserSchemaID, Name: "department"}: "u.department",
+		{Schema: resources.EnterpriseUserSchemaID, Name: "department"}: "u.department",
 	}
 	tables = map[filter.Attr]valueTable{
 		{Name: "emails"}: {
@@ -141,7 +142,7 @@ func unsupported(a filter.Attr) error {
 
 // A store's List translates Query.Filter to SQL, here for PostgreSQL, with a type switch.
 func Example_sql() {
-	users := scim.Users(nil)
+	users := resources.Users(nil)
 	for _, s := range []string{
 		`USERNAME eq "BJensen"`,
 		`externalId eq "701984"`,
